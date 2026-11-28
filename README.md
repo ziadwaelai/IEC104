@@ -1,56 +1,44 @@
 # IEC 104 Adapter (PoC)
 
-Reads data from **IEC 104** devices (RTUs) and publishes it as **JSON** over **MQTT** and a small **REST API**.
-It can also send **commands** from JSON to the device (open/close a breaker, change a set-point).
+The adapter does two things:
 
 ```
-[ IEC 104 device ] --IEC 104 (TCP 2404)--> [ Adapter ] --JSON--> MQTT broker / REST API
-  (or the simulator)                          client                      |
-                     <------- commands ------           <--- JSON commands
+IEC 104 device  --values-->    [ Adapter ]  --JSON-->      MQTT  +  REST API (FastAPI)
+(RTU / simulator) <--commands-- [ Adapter ]  <--JSON--      MQTT  or POST /commands
 ```
 
-Background on the protocol: see `IEC104_Quick_Summary.docx` (3 pages).
+1. **IEC 104 → JSON:** every value the device sends becomes one JSON message.
+2. **JSON → IEC 104:** a JSON command is sent to the device; the device answer comes back as JSON.
 
-## What it covers
+Background on the protocol: `IEC104_Quick_Summary.docx` (3 pages).
 
-| Area | Supported |
-|---|---|
-| Connection | Connect, STARTDT, heartbeat, auto-reconnect (handled by the c104 library) |
-| After every connect | General Interrogation (all values), clock sync, counter interrogation |
-| Values | All common monitoring types: on/off, double point (breakers), float, scaled, normalized, step, counters, with or without time stamp |
-| JSON | Value, quality flags, reason (COT), device time converted to UTC, name/unit/scale from a signal list |
-| Outputs | MQTT (retained last value per point), REST API, console |
-| Commands | Single, double (select-before-operate), regulating step, set-points. The adapter waits for the device confirmation and reports confirmed / refused / timeout |
-| Safety | Commands only on points marked `writable` in the signal list. One command at a time per point |
-
-**Not covered on purpose (keep it simple):** TLS/security, redundant connections, file transfer, parameter loading, Kafka.
-
-## Project layout
+## Code
 
 ```
-adapter/            the adapter
-  main.py             starts everything, routes data and commands
-  iec104_client.py    IEC 104 side (c104 library): connections, values, commands
-  mapping.py          IEC 104 values -> JSON values (quality, time, reason)
-  outputs.py          MQTT + console output
-  rest_api.py         REST API
-  config.py           reads adapter.yaml + signals.csv
+adapter/
+  app.py        wires everything together + REST API (FastAPI)
+  iec104.py     IEC 104 side (c104 library): receive values, send commands
+  codec.py      convert values IEC 104 <-> JSON (value, quality, reason, time)
+  mqtt.py       MQTT publish / subscribe
+  config.py     read adapter.yaml + signals.csv
 simulator/
-  simulator.py        fake IEC 104 device (RTU) for testing
+  simulator.py  fake IEC 104 device for testing
 config/
-  adapter.yaml        adapter settings (devices, MQTT, REST)
-  signals.csv         signal list: name/unit/scale of each point, command points
-  adapter.docker.yaml + mosquitto.conf   used by docker-compose
-  thirdparty/         config for testing with the independent simulator
-tools/
-  local_broker.py     small MQTT broker in Python (if you have no Mosquitto/Docker)
-  send_command.py     send a command over MQTT and print the result
-tests/
-  e2e_test.py         end-to-end test with our simulator (18 checks)
-  thirdparty_test.py  test against the independent IEC104-RTU-Simulator (19 checks)
+  adapter.yaml  settings: devices, MQTT, API
+  signals.csv   name / unit / scale of points, and which command points exist
+tools/          local MQTT broker + MQTT command helper (for testing)
+tests/          e2e_test.py (our simulator), thirdparty_test.py (independent simulator)
 ```
 
-## Quick start (Windows, no Docker)
+The c104 library does the protocol work (connection, heartbeat, acknowledgements, reconnect, General Interrogation after each connect). The adapter adds three things the library does not do correctly on its own (found during testing, see comments in `iec104.py` / `codec.py`):
+
+- waits for the device's real answer to a command (c104 returns "OK" as soon as a direct command is sent),
+- keeps live updates whose type differs from the snapshot type (e.g. `M_DP_NA_1` in GI, `M_DP_TB_1` live),
+- applies the device time zone to time stamps (c104 assumes UTC).
+
+Not included on purpose: TLS, redundancy, file transfer, Kafka.
+
+## Run it (Windows)
 
 One-time setup:
 
@@ -59,7 +47,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\pip install -r requirements-dev.txt
 ```
 
-Then open **3 terminals** in this folder:
+Then 3 terminals in this folder:
 
 ```powershell
 .venv\Scripts\python tools\local_broker.py
@@ -73,33 +61,25 @@ Then open **3 terminals** in this folder:
 .venv\Scripts\python -m adapter --config config\adapter.yaml
 ```
 
-You now have live data. To see it:
+- **API docs (try it in the browser):** http://localhost:8080/docs
+- **Latest values:** http://localhost:8080/points
+- **MQTT:** connect [MQTT Explorer](https://mqtt-explorer.com/) to `localhost:1883`, topic `iec104/#`
 
-- **MQTT:** connect [MQTT Explorer](https://mqtt-explorer.com/) to `localhost:1883` and open the `iec104` topic.
-- **REST:** open http://localhost:8080/api/points in a browser.
+Skip `local_broker.py` if you have Mosquitto. With Docker: `docker compose up --build` (not tested yet: Docker was not available).
 
-If you have Mosquitto installed already, skip `local_broker.py`.
+## IEC 104 → JSON
 
-## Quick start (Docker)
-
-```powershell
-docker compose up --build
-```
-
-Starts Mosquitto, the simulator and the adapter. Same ports as above (1883 MQTT, 8080 REST, 2404 IEC 104).
-
-## The JSON
-
-Topic `iec104/{device}/{ca}/{ioa}`, e.g. `iec104/substation-A/1/1001`:
+MQTT topic `iec104/{device}/{ca}/{ioa}` (retained), and `GET /points`:
 
 ```json
 {
   "device": "substation-A", "ca": 1, "ioa": 1001,
   "name": "Line 1 voltage", "unit": "kV",
-  "type": "M_ME_TF_1", "typeId": 36,
+  "type": "M_ME_TF_1",
   "value": 131.48,
   "quality": "good", "qualityFlags": [],
-  "reason": "spontaneous", "cot": 3, "test": false,
+  "reason": "spontaneous",
+  "test": false,
   "deviceTime": "2026-11-28T20:22:04.711Z",
   "receivedTime": "2026-11-28T20:22:04.741Z"
 }
@@ -107,81 +87,70 @@ Topic `iec104/{device}/{ca}/{ioa}`, e.g. `iec104/substation-A/1/1001`:
 
 | Field | Meaning |
 |---|---|
-| `value` | `true/false` (on/off), `"ON"/"OFF"/"INTERMEDIATE"/"INDETERMINATE"` (breakers), numbers (measurements x `scale`), integer (counters) |
-| `quality` | `good`, or the most important problem: `invalid`, `stale`, `overflow`, `blocked` |
-| `reason` | `spontaneous` (changed), `interrogation` (snapshot), `periodic`, `command_result_remote` (changed by our command) ... |
-| `deviceTime` | time stamp from the device, in UTC (`null` if the type has no time stamp) |
+| `value` | `true/false` (on/off), `"ON"/"OFF"/"INTERMEDIATE"/"INDETERMINATE"` (breakers), number (x `scale` from signals.csv) |
+| `quality` | `good`, or the main problem: `invalid`, `stale`, `overflow`, `blocked` |
+| `reason` | `spontaneous` (changed), `interrogation` (snapshot), `periodic`, `command_result_remote` ... |
+| `deviceTime` | device time stamp in UTC, `null` if the type has none |
 
-Other topics:
+Device connection status: topic `iec104/{device}/status` and `GET /health`.
 
-| Topic | Content |
-|---|---|
-| `iec104/{device}/status` | `{"state": "OPEN", "connected": true, ...}` (retained) |
-| `iec104/adapter/status` | `online` / `offline` (last will) |
-| `iec104/{device}/{ca}/{ioa}/cmd` | send a command here |
-| `iec104/{device}/{ca}/{ioa}/cmd/result` | command result |
+## JSON → IEC 104 (commands)
 
-## Sending commands
+Only points in `signals.csv` with a `C_...` type and `writable=true` accept commands.
 
-Command points must be in `config/signals.csv` with a `C_...` type and `writable=true`.
+**REST** (or use http://localhost:8080/docs):
 
-**MQTT:** publish to `iec104/substation-A/1/5001/cmd`:
-
-```json
-{"value": "OFF", "requestId": "my-id-1"}
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/commands -ContentType application/json -Body '{"device":"substation-A","ca":1,"ioa":5001,"value":"OFF"}'
 ```
 
-or use the helper:
+**MQTT:** publish `{"value": "OFF", "requestId": "abc"}` to `iec104/substation-A/1/5001/cmd`; the result comes on `.../cmd/result`. Helper:
 
 ```powershell
 .venv\Scripts\python tools\send_command.py substation-A 1 5001 OFF
 ```
 
-**REST:**
-
-```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/commands -ContentType application/json -Body '{"device":"substation-A","ca":1,"ioa":5001,"value":"OFF"}'
-```
-
 Result:
 
 ```json
-{"device": "substation-A", "ca": 1, "ioa": 5001, "type": "C_DC_NA_1", "value": "OFF",
- "mode": "SELECT_AND_EXECUTE", "status": "confirmed", "error": null, "durationMs": 16}
+{"device": "substation-A", "ca": 1, "ioa": 5001, "value": "OFF",
+ "status": "confirmed", "error": null, "durationMs": 14, "requestId": null}
 ```
 
-`status` is `confirmed`, `failed` (device refused or did not answer within `command_timeout_s`) or `rejected` (adapter refused: unknown point, not writable, bad value, device offline).
+| `status` | Meaning |
+|---|---|
+| `confirmed` | device accepted the command |
+| `failed` | device refused it, or did not answer within `command_timeout_s` |
+| `rejected` | not sent: unknown/not writable point, bad value, device offline |
 
-Accepted values: single command `true/false` or `ON/OFF`; double command `ON/OFF` (also `CLOSE/OPEN`); step `HIGHER/LOWER`; set-points a number.
+Values: single/double command `ON`/`OFF` (also `true`/`false`, `CLOSE`/`OPEN`); step `HIGHER`/`LOWER`; set-point a number. Breakers (double commands) use select-before-operate automatically.
 
 ## REST API
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | connection status of each device |
-| GET | `/api/points?device=substation-A` | latest value of all points |
-| GET | `/api/points/{device}/{ca}/{ioa}` | latest value of one point |
-| POST | `/api/devices/{device}/interrogation` | ask the device for all values again |
-| POST | `/api/commands` | send a command (see above) |
+| GET | `/health` | connection status per device |
+| GET | `/points?device=...` | latest value of all points |
+| GET | `/points/{device}/{ca}/{ioa}` | latest value of one point |
+| POST | `/devices/{device}/interrogation` | ask the device for all values again |
+| POST | `/commands` | send a command |
 
 ## Configuration
 
-`config/adapter.yaml`: one entry per device:
+`config/adapter.yaml`:
 
 ```yaml
 devices:
   - name: substation-A        # your name, used in topics and JSON
-    host: 127.0.0.1           # device IP
+    host: 127.0.0.1
     port: 2404
     common_addresses: [1]
-    timezone: UTC             # time zone of the device clock: UTC | local | Africa/Cairo ...
-    counter_interrogation: true
-    gi_interval_s: 0          # repeat General Interrogation every N s (0 = only after connect)
+    timezone: UTC             # device clock: UTC | local | Africa/Cairo ...
 ```
 
-**`timezone` matters.** IEC 104 time stamps carry no time zone: some devices send UTC, others local time. Set it per device, otherwise `deviceTime` is off by hours. Our simulator sends UTC; the IEC104-RTU-Simulator sends the PC's local time.
+**`timezone` matters:** IEC 104 time stamps have no time zone. Some devices send UTC, others local time. If it is wrong, `deviceTime` is off by hours.
 
-`config/signals.csv`: the signal list. Monitoring points are discovered automatically, so the list is only needed to add `name`, `unit`, `scale`, and to declare command points:
+`config/signals.csv`: points are discovered automatically; this file only adds name/unit/scale and declares command points:
 
 ```csv
 device,ca,ioa,type,name,unit,scale,writable
@@ -256,6 +225,6 @@ Starts the broker, simulator and adapter **on separate test ports** (11883 / 124
 
 ## Notes
 
-- **Libraries:** [c104](https://github.com/Fraunhofer-FIT-DIEN/iec104-python) (GPLv3), paho-mqtt, PyYAML. GPLv3 is fine for an internal PoC; check licensing before shipping a product.
+- **Libraries:** [c104](https://github.com/Fraunhofer-FIT-DIEN/iec104-python) (GPLv3), paho-mqtt, FastAPI, PyYAML. GPLv3 is fine for an internal PoC; check licensing before shipping a product.
 - **Security:** IEC 104 has no encryption or passwords. Run it on a private network only.
 - **Ports:** if 2404, 1883 or 8080 are in use, change them in `config/adapter.yaml` and the simulator `--port` option.

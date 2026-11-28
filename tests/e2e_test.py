@@ -24,7 +24,7 @@ def write_test_config():
     cfg["signals_file"] = str(ROOT / "config/signals.csv")
     cfg["devices"][0]["port"] = IEC_PORT
     cfg["mqtt"]["port"] = MQTT_PORT
-    cfg["rest"]["port"] = REST_PORT
+    cfg["api"]["port"] = REST_PORT
     TEST_CONFIG.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 procs = {}
 messages = {}
@@ -96,11 +96,11 @@ try:
     check("status topic says connected", st["connected"] is True, f"({st['state']})")
 
     # 2. REST
-    code, pts = http("GET", "/api/points?device=substation-A")
-    check("REST GET /api/points", code == 200 and len(pts) >= 6, f"({len(pts)} points)")
+    code, pts = http("GET", "/points?device=substation-A")
+    check("REST GET /points", code == 200 and len(pts) >= 6, f"({len(pts)} points)")
 
     # 3. commands
-    code, r = http("POST", "/api/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "OFF"})
+    code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "OFF"})
     check("REST breaker OFF (select+execute) confirmed", code == 200 and r["status"] == "confirmed", f"({r['durationMs']} ms)")
     time.sleep(1)
     b = json.loads(messages["iec104/substation-A/1/2001"][-1])
@@ -111,17 +111,17 @@ try:
     time.sleep(1)
     check("power limit updated to 42.5", json.loads(messages["iec104/substation-A/1/1004"][-1])["value"] == 42.5)
 
-    code, r = http("POST", "/api/commands", {"device": "substation-A", "ca": 1, "ioa": 1001, "value": 1})
+    code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 1001, "value": 1})
     check("command on non-command point rejected", code == 400 and r["status"] == "rejected", r.get("error", ""))
-    code, r = http("POST", "/api/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "BANANA"})
+    code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "BANANA"})
     check("invalid command value rejected", code == 400, r.get("error", ""))
 
     # 4. refused command (negative confirmation)
     stop("simulator"); time.sleep(1)
     start("simulator", ["simulator/simulator.py", "--port", str(IEC_PORT), "--refuse-commands"]); time.sleep(8)
-    code, r = http("POST", "/api/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "ON"})
+    code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "ON"})
     check("refused breaker command reported as failed", r["status"] == "failed" and "refused" in r["error"], r.get("error", ""))
-    code, r = http("POST", "/api/commands", {"device": "substation-A", "ca": 1, "ioa": 5002, "value": 99})
+    code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 5002, "value": 99})
     check("refused set-point reported as failed", r["status"] == "failed" and "refused" in r["error"], r.get("error", ""))
 
     # 5. reconnect + new GI after the device restarted

@@ -44,7 +44,7 @@ def check(label, cond, detail=""):
 
 
 def point(ioa):
-    code, v = http("GET", f"/api/points/rtu-sim/5/{ioa}")
+    code, v = http("GET", f"/points/rtu-sim/5/{ioa}")
     return v if code == 200 else None
 
 
@@ -75,7 +75,7 @@ try:
     check("untimed value has deviceTime null", p and p["deviceTime"] is None)
 
     # breaker: select-before-operate, then the simulator sends the new status spontaneously
-    code, r = http("POST", "/api/commands", {"device": "rtu-sim", "ca": 5, "ioa": 7001, "value": "OFF"})
+    code, r = http("POST", "/commands", {"device": "rtu-sim", "ca": 5, "ioa": 7001, "value": "OFF"})
     check("breaker OFF (select+execute) confirmed", r["status"] == "confirmed", f"({r.get('durationMs')} ms) {r.get('error') or ''}")
     time.sleep(2)
     p = point(2001)
@@ -83,18 +83,18 @@ try:
           p and p["value"] == "OFF" and p["type"] == "M_DP_TB_1" and p["reason"] == "spontaneous", p and f"({p['value']}, {p['type']}, {p['reason']})")
     check("live update deviceTime converted to UTC correctly", p and time_ok(p), p and f"({p['deviceTime']} vs received {p['receivedTime']})")
 
-    code, r = http("POST", "/api/commands", {"device": "rtu-sim", "ca": 5, "ioa": 7001, "value": "ON"})
+    code, r = http("POST", "/commands", {"device": "rtu-sim", "ca": 5, "ioa": 7001, "value": "ON"})
     time.sleep(2)
     p = point(2001)
     check("breaker ON confirmed and status back to ON", r["status"] == "confirmed" and p and p["value"] == "ON", p and f"({p['value']})")
 
-    code, r = http("POST", "/api/commands", {"device": "rtu-sim", "ca": 5, "ioa": 7002, "value": True})
+    code, r = http("POST", "/commands", {"device": "rtu-sim", "ca": 5, "ioa": 7002, "value": True})
     check("pump single command ON confirmed", r["status"] == "confirmed", f"({r.get('durationMs')} ms) {r.get('error') or ''}")
     time.sleep(2)
     p = point(3001)
     check("pump status changed to ON", p and p["value"] is True, p and f"({p['value']}, {p['type']}, {p['reason']})")
 
-    ok, _ = http("POST", "/api/devices/rtu-sim/interrogation", {})
+    ok, _ = http("POST", "/devices/rtu-sim/interrogation", {})
     check("REST General Interrogation accepted", ok == 200)
 finally:
     adapter.terminate()

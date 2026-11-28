@@ -1,4 +1,6 @@
 c104>=2.2,<3
 paho-mqtt>=2.0,<3
+fastapi>=0.110
+uvicorn>=0.30
 PyYAML>=6.0
 tzdata            # time zones on Windows
