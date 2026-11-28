@@ -1,0 +1,13 @@
+#index,GI,typeid,IOA,Value,wait sec,rtu no,type id,ioa,value,T-out(s),Comment
+100000,N,46,7001,2001,0,,,,,,Breaker DCO -> status 2001
+100001,N,45,7002,3001,0,,,,,,Pump SCO -> status 3001
+1,Y,31,2001,2,0,,,,,,Breaker status DPI+time (ON)
+1,Y,3,2002,1,0,,,,,,Isolator DPI no time (OFF)
+1,Y,30,3001,0,0,,,,,,Pump status SPI+time (OFF)
+1,Y,1,3002,1,0,,,,,,Alarm SPI no time (ON)
+1,Y,13,1001,230.5,0,,,,,,Voltage float
+1,Y,36,1002,49.98,0,,,,,,Frequency float+time
+1,Y,11,1003,450,0,,,,,,Temperature scaled
+1,Y,35,1004,-12,0,,,,,,Scaled+time negative
+1,Y,9,1005,0.5,0,,,,,,Normalized
+1,Y,34,1006,-0.25,0,,,,,,Normalized+time negative

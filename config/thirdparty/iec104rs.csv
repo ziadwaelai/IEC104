@@ -1,0 +1,3 @@
+# Test RTU for the IEC 104 adapter. No ntp_server lines: the simulator must NOT change the PC clock.
+# id,sys name,rtu no,port no,hosts,k,idletime,iodata.csv
+1,TESTRTU,5,2405,127.0.0.0/24,12,600,test.csv

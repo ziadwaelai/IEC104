@@ -1,0 +1,23 @@
+# Adapter config for testing against the independent IEC104-RTU-Simulator
+# (github.com/med7at69/IEC104-RTU-Simulator). See README, section "Testing against an independent simulator".
+log_level: INFO
+command_timeout_s: 10
+signals_file: signals.csv
+
+devices:
+  - name: rtu-sim
+    host: 127.0.0.1
+    port: 2405
+    common_addresses: [5]
+    timezone: local                # this simulator sends the PC's local time
+    counter_interrogation: false   # this simulator does not support counters
+    gi_interval_s: 0
+
+mqtt:
+  enabled: false
+rest:
+  enabled: true
+  host: 127.0.0.1
+  port: 8081
+console:
+  enabled: true

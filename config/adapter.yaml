@@ -1,0 +1,34 @@
+# IEC 104 adapter configuration
+log_level: INFO
+command_timeout_s: 10            # wait this long for a device to confirm a command
+
+# Meaning of each point (name, unit, scale) and which command points exist
+signals_file: signals.csv
+
+# IEC 104 devices (RTUs) to read. The adapter is the client; each device listens on port 2404.
+devices:
+  - name: substation-A          # our name for it, used in MQTT topics and JSON
+    host: 127.0.0.1             # IP of the device or simulator
+    port: 2404
+    common_addresses: [1]       # station address(es) on this device
+    timezone: UTC               # time zone of the device clock: UTC | local | e.g. Africa/Cairo (our simulator sends UTC)
+    counter_interrogation: true # read energy counters after each connect
+    gi_interval_s: 0            # re-read everything every N seconds (0 = only after connect)
+
+mqtt:
+  enabled: true
+  host: localhost
+  port: 1883
+  base_topic: iec104
+  retain: true                  # broker keeps the last value of every point
+  qos: 1
+  # username: user
+  # password: secret
+
+rest:
+  enabled: true
+  host: 0.0.0.0
+  port: 8080
+
+console:
+  enabled: false                # true = also print every JSON message

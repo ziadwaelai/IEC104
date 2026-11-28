@@ -1,0 +1,10 @@
+device,ca,ioa,type,name,unit,scale,writable
+substation-A,1,1001,M_ME_TF_1,Line 1 voltage,kV,1,
+substation-A,1,1002,M_ME_TF_1,Line 1 current,A,1,
+substation-A,1,1003,M_ME_TE_1,Transformer temperature,C,0.1,
+substation-A,1,1004,M_ME_NC_1,Power limit,MW,1,
+substation-A,1,2001,M_DP_TB_1,Breaker 1 position,,1,
+substation-A,1,3001,M_SP_TB_1,Fire alarm,,1,
+substation-A,1,4001,M_IT_NA_1,Energy meter,kWh,1,
+substation-A,1,5001,C_DC_NA_1,Breaker 1 command,,1,true
+substation-A,1,5002,C_SE_NC_1,Power limit set-point,MW,1,true
