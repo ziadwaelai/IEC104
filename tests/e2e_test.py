@@ -106,9 +106,12 @@ try:
     b = json.loads(messages["iec104/substation-A/1/2001"][-1])
     check("breaker status changed to OFF", b["value"] == "OFF" and b["reason"] == "command_result_remote", f"({b['value']}, {b['reason']})")
 
-    out = subprocess.run([PY, "tools/send_command.py", "substation-A", "1", "5002", "42.5", "--port", str(MQTT_PORT)], cwd=ROOT, capture_output=True, text=True, timeout=30)
-    check("MQTT set-point command confirmed", '"confirmed"' in out.stdout, (out.stdout + out.stderr).strip().replace("\n", " ")[-300:])
-    time.sleep(1)
+    # command over MQTT: publish to .../cmd, the result arrives on .../cmd/result
+    sub.publish("iec104/substation-A/1/5002/cmd", json.dumps({"value": 42.5, "requestId": "e2e-1"}), qos=1)
+    time.sleep(2)
+    replies = [json.loads(m) for m in messages.get("iec104/substation-A/1/5002/cmd/result", [])]
+    r = next((x for x in replies if x.get("requestId") == "e2e-1"), {})
+    check("MQTT set-point command confirmed", r.get("status") == "confirmed", json.dumps(r))
     check("power limit updated to 42.5", json.loads(messages["iec104/substation-A/1/1004"][-1])["value"] == 42.5)
 
     code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 1001, "value": 1})

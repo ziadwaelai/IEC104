@@ -26,7 +26,7 @@ simulator/
 config/
   adapter.yaml  settings: devices, MQTT, API
   signals.csv   name / unit / scale of points, and which command points exist
-tools/          local MQTT broker + MQTT command helper (for testing)
+tools/          local MQTT broker (for testing without Mosquitto)
 tests/          e2e_test.py (our simulator), thirdparty_test.py (independent simulator)
 ```
 
@@ -44,7 +44,7 @@ One-time setup:
 
 ```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\pip install -r requirements.txt
 ```
 
 Then 3 terminals in this folder:
@@ -65,7 +65,7 @@ Then 3 terminals in this folder:
 - **Latest values:** http://localhost:8080/points
 - **MQTT:** connect [MQTT Explorer](https://mqtt-explorer.com/) to `localhost:1883`, topic `iec104/#`
 
-Skip `local_broker.py` if you have Mosquitto. With Docker: `docker compose up --build` (not tested yet: Docker was not available).
+Skip `local_broker.py` if you have Mosquitto.
 
 ## IEC 104 → JSON
 
@@ -104,11 +104,7 @@ Only points in `signals.csv` with a `C_...` type and `writable=true` accept comm
 Invoke-RestMethod -Method Post -Uri http://localhost:8080/commands -ContentType application/json -Body '{"device":"substation-A","ca":1,"ioa":5001,"value":"OFF"}'
 ```
 
-**MQTT:** publish `{"value": "OFF", "requestId": "abc"}` to `iec104/substation-A/1/5001/cmd`; the result comes on `.../cmd/result`. Helper:
-
-```powershell
-.venv\Scripts\python tools\send_command.py substation-A 1 5001 OFF
-```
+**MQTT:** publish `{"value": "OFF", "requestId": "abc"}` to `iec104/substation-A/1/5001/cmd`; the result comes on `.../cmd/result` (e.g. with MQTT Explorer).
 
 Result:
 

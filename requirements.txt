@@ -1,6 +1,7 @@
-c104>=2.2,<3
-paho-mqtt>=2.0,<3
-fastapi>=0.110
+c104>=2.2,<3       # IEC 104 protocol
+paho-mqtt>=2.0,<3  # MQTT client
+fastapi>=0.110     # REST API
 uvicorn>=0.30
 PyYAML>=6.0
-tzdata            # time zones on Windows
+tzdata             # time zones on Windows
+amqtt>=0.12        # small local MQTT broker for testing (tools/local_broker.py)
