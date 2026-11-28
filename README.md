@@ -103,23 +103,23 @@ Then 3 terminals in this folder:
 
 ## Demo
 
-Open http://localhost:8000. The screen has three parts:
+Open http://localhost:8000. The screen has three parts that look deliberately different:
 
-| Part | Shows | Data comes from |
+| Part | Looks like | Data comes from |
 |---|---|---|
-| **Left: Substation (RTU)** | the real breaker on site, its measurements, "local" buttons | the simulator directly (its API on port 8090), **not** the adapter |
-| **Right: Control room** | the same breaker and measurements, Open/Close buttons, power-limit set-point | **only** the adapter service (REST API) |
-| **Bottom: Live message flow** | every step: JSON command, IEC 104 frames (select, execute, confirmations), JSON values | the adapter service (`GET /events`) |
+| **Left: Substation A · Bay 1 (RTU)** | a physical device panel: LEDs (power, comms, local, alarm), CB CLOSED / OPEN lamps, digital display, CLOSE / OPEN push-buttons and a REMOTE / LOCAL key switch | the simulator directly (its API on port 8090), **not** the adapter |
+| **Middle: Message flow** | a sequence diagram with three lanes (RTU · Adapter service · Control room). Orange arrows = IEC 104 messages, blue = JSON, dashed = answers. A caption on top explains the current step ("Step 3 of 10 …") | the adapter service (`GET /events`) |
+| **Right: Control room** | a grey SCADA operator screen (ISA-101 style: colour only for alarms): single-line diagram (CB-1 filled = closed, hollow = open), measurements with normal ranges, voltage trend, alarm banner, power-limit set-point | **only** the adapter service (REST API) |
 
-Because the two sides get their data from different places, when both show the same state it proves the data really went through IEC 104 and the adapter. Keep `docker compose logs -f adapter` open next to it: the same steps appear in the real service logs.
+Because the device panel and the control room get their data from different places, when both show the same state it proves the data really went through IEC 104 and the adapter. Keep `docker compose logs -f adapter` open next to it: the same steps appear in the real service logs.
 
 Scenarios to show:
 
-1. **Control room → substation:** click **Open** on the right. JSON command → IEC 104 SELECT → confirmation → EXECUTE → confirmation → new breaker position from the device → JSON → the screen updates. Current drops to 0 A.
-2. **Substation → control room:** click **Close locally** on the left (a technician on site). The device sends an IEC 104 event (`command_result_local`) → adapter → JSON → the right side updates by itself.
-3. **Refused command:** tick **Local mode** on the left, then click **Close** on the right. The device refuses (negative confirmation, shown in red); the breaker does not move.
+1. **Control room → substation:** click **Operate CB-1…** (or the breaker symbol), choose OPEN, then **Execute**, like a real SCADA operator. The flow shows: JSON command → IEC 104 SELECT → ✓ → EXECUTE → ✓ → finished → JSON result → device reports its new position → JSON → control room updates. Current drops to 0 A.
+2. **Substation → control room:** press **O / OPEN** or **I / CLOSE** on the device panel (a technician on site). The device sends an IEC 104 event → adapter → JSON → the control room updates by itself.
+3. **Refused command:** turn the key to **LOCAL** (amber LED), then operate CB-1 from the control room. The device refuses (red arrow, red result); the breaker does not move.
 
-**Playback:** with *1 step / 2 seconds* (default), *1 step / second* or *Manual (Next button)*, new messages appear one at a time, the current step is highlighted and has a one-line plain-English explanation. The breakers change at the right step. *Live* shows everything immediately. Tick **Show measurements** to also see the voltage/current traffic.
+**Playback** (top of the message flow): *2 s* (default) or *1 s* per step, *Manual* (press **Next ▶** for each step), or *Live*. During playback both panels wait and change at the right step. Tick **measurements** to also show the voltage/current traffic.
 
 ## API
 
