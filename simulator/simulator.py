@@ -20,7 +20,7 @@ own state and lets you operate the breaker "locally", like a technician on site:
   POST /breaker   {"state": "OPEN" | "CLOSE"}
   POST /local-mode {"enabled": true | false}   (true = refuse remote commands)
 
-Options: --port 2404, --ca 1, --api-port 8090 (0 = off),
+Options: --port 2404, --ca 1, --api-port 8090 (0 = off), --api-host 127.0.0.1,
          --bad-quality (voltage sometimes INVALID), --refuse-commands
 Run:  python simulator/simulator.py
 """
@@ -126,7 +126,7 @@ class Substation:
             self.temperature.transmit(cause=c104.Cot.SPONTANEOUS)
         if n % 10 == 0:
             self.energy.value = self.energy.value + random.randint(5, 20)
-        if random.random() < 0.03:
+        if random.random() < 0.01:          # fire alarm: a rare spontaneous event
             self.alarm.value = not self.alarm.value
             self.alarm.transmit(cause=c104.Cot.SPONTANEOUS)
 
@@ -166,6 +166,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=2404)
     ap.add_argument("--ca", type=int, default=1)
     ap.add_argument("--api-port", type=int, default=8090)
+    ap.add_argument("--api-host", default="127.0.0.1", help="0.0.0.0 inside Docker")
     ap.add_argument("--bad-quality", action="store_true")
     ap.add_argument("--refuse-commands", action="store_true")
     args = ap.parse_args()
@@ -176,9 +177,9 @@ def main() -> None:
     print(f"[sim] IEC 104 server on 0.0.0.0:{args.port}, CA={args.ca}")
 
     if args.api_port:
-        config = uvicorn.Config(create_api(sub), host="127.0.0.1", port=args.api_port, log_level="warning")
+        config = uvicorn.Config(create_api(sub), host=args.api_host, port=args.api_port, log_level="warning")
         threading.Thread(target=uvicorn.Server(config).run, daemon=True).start()
-        print(f"[sim] demo API on http://127.0.0.1:{args.api_port}/state")
+        print(f"[sim] demo API on http://{args.api_host}:{args.api_port}/state")
 
     n = 0
     try:

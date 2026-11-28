@@ -1,0 +1,17 @@
+# IEC 104 adapter settings for docker-compose
+log_level: INFO
+log_traffic: true                # print every IEC 104 frame / JSON / command (docker logs)
+signals_file: signals.csv        # name / unit / scale of points, and the command points
+command_timeout_s: 10            # how long to wait for a device to answer a command
+
+devices:                         # IEC 104 devices to connect to (the adapter is the client)
+  - name: substation-A           # our name, used in the JSON
+    host: simulator              # service name in docker-compose.yml
+    port: 2404
+    common_addresses: [1]
+    timezone: UTC                # device clock: UTC | local | e.g. Africa/Cairo (our simulator sends UTC)
+
+api:                             # REST API. Docs: http://localhost:8080/docs
+  host: 0.0.0.0
+  port: 8080
+  cors_origins: ["*"]            # browser apps allowed to call the API (the demo screen). Restrict in production

@@ -1,4 +1,4 @@
-"""Settings: adapter.yaml (devices, MQTT, API) + signals.csv (meaning of each point)."""
+"""Settings: adapter.yaml (devices, API) + signals.csv (meaning of each point)."""
 import csv
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,10 +36,10 @@ class Point:
 class Settings:
     devices: list[Device]
     points: dict[tuple[str, int, int], Point]   # (device, ca, ioa) -> Point
-    mqtt: dict
     api: dict
     command_timeout_s: float = 10
     log_level: str = "INFO"
+    log_traffic: bool = True      # print every IEC 104 frame / JSON / command to the console
 
 
 def load_settings(path: str | Path) -> Settings:
@@ -49,10 +49,10 @@ def load_settings(path: str | Path) -> Settings:
     return Settings(
         devices=[Device(**d) for d in data.get("devices", [])],
         points=_load_points(signals),
-        mqtt=data.get("mqtt") or {},
         api=data.get("api") or {},
         command_timeout_s=float(data.get("command_timeout_s", 10)),
         log_level=str(data.get("log_level", "INFO")).upper(),
+        log_traffic=bool(data.get("log_traffic", True)),
     )
 
 

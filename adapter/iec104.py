@@ -10,6 +10,7 @@ Note: no `from __future__ import annotations` in this file: c104 checks the real
 type hints of callback functions.
 """
 import logging
+import socket
 import threading
 import time
 from typing import Callable
@@ -25,6 +26,18 @@ COMMAND_ERRORS = {
     "refused": "device refused the command",
     None: "no answer from the device in time",
 }
+
+
+def _resolve(host: str, wait_s: int = 30) -> str:
+    """Host name -> IP. Waits a little: in Docker the device container may start after us."""
+    for attempt in range(wait_s):
+        try:
+            return socket.gethostbyname(host)
+        except socket.gaierror:
+            if attempt == 0:
+                log.warning("device host '%s' not found yet, waiting up to %s s...", host, wait_s)
+            time.sleep(1)
+    raise RuntimeError(f"device host '{host}' not found")
 
 
 class CommandError(Exception):
@@ -50,7 +63,8 @@ class Iec104:
 
         for dev in settings.devices:
             # Init.ALL = after every (re)connect: General Interrogation + clock sync
-            conn = self.client.add_connection(ip=dev.host, port=dev.port, init=c104.Init.ALL)
+            ip = _resolve(dev.host)                  # c104 needs an IP; config may use a host name
+            conn = self.client.add_connection(ip=ip, port=dev.port, init=c104.Init.ALL)
             self.connections[dev.name] = conn
             self._names[(conn.ip, conn.port)] = dev.name
             for ca in dev.common_addresses:
@@ -127,7 +141,6 @@ class Iec104:
 
     def _on_state_change(self, connection: c104.Connection, state: c104.ConnectionState) -> None:
         device = self._names.get((connection.ip, connection.port), "?")
-        log.info("%s: %s", device, state.name)
         connected = state in (c104.ConnectionState.OPEN, c104.ConnectionState.OPEN_MUTED)
         self.on_status({"device": device, "state": state.name, "connected": connected, "time": codec.now()})
 

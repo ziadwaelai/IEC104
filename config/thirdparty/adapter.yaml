@@ -10,8 +10,6 @@ devices:
     common_addresses: [5]
     timezone: local              # this simulator sends the PC's local time
 
-mqtt:
-  enabled: false
 api:
   host: 127.0.0.1
   port: 8081

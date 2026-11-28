@@ -1,48 +1,86 @@
-# IEC 104 Adapter (PoC)
+# IEC 104 Adapter
 
-The adapter does two things:
+A standalone service that connects to IEC 104 devices (RTUs) and exposes them as a JSON REST API:
 
 ```
-IEC 104 device  --values-->    [ Adapter ]  --JSON-->      MQTT  +  REST API (FastAPI)
-(RTU / simulator) <--commands-- [ Adapter ]  <--JSON--      MQTT  or POST /commands
+IEC 104 device  --values-->    [ Adapter service ]  --JSON-->  GET /points
+(RTU)           <--commands--  [ Adapter service ]  <--JSON--  POST /commands
 ```
 
-1. **IEC 104 → JSON:** every value the device sends becomes one JSON message.
-2. **JSON → IEC 104:** a JSON command is sent to the device; the device answer comes back as JSON.
+1. **IEC 104 → JSON:** every value the device sends becomes JSON, available from the API.
+2. **JSON → IEC 104:** a JSON request is sent to the device as an IEC 104 command; the response is the device's answer.
 
 Background on the protocol: `IEC104_Quick_Summary.docx` (3 pages).
 
-## Code
+## Project
 
 ```
-adapter/
-  app.py        wires everything together + REST API (FastAPI)
-  iec104.py     IEC 104 side (c104 library): receive values, send commands
-  codec.py      convert values IEC 104 <-> JSON (value, quality, reason, time)
-  mqtt.py       MQTT publish / subscribe
-  config.py     read adapter.yaml + signals.csv
-  events.py     event log for the demo screen (GET /events)
-  static/index.html   the demo screen (GET /)
-simulator/
-  simulator.py  fake substation (IEC 104 server) + small API for the demo screen
+adapter/        THE SERVICE (deliverable)
+  app.py          REST API (FastAPI)
+  iec104.py       IEC 104 side (c104 library): receive values, send commands
+  codec.py        convert values IEC 104 <-> JSON (value, quality, reason, time)
+  events.py       traffic trace: GET /events + console log (docker logs)
+  config.py       read adapter.yaml + signals.csv
+  Dockerfile
 config/
-  adapter.yaml  settings: devices, MQTT, API
-  signals.csv   name / unit / scale of points, and which command points exist
-tools/          local MQTT broker (for testing without Mosquitto)
+  adapter.yaml          settings (local run)
+  adapter.docker.yaml   settings (docker compose)
+  signals.csv           name / unit / scale of points, and which command points exist
+simulator/      fake substation (IEC 104 server) for tests and the demo  + Dockerfile
+demo/           demo screen (one HTML page) for the presentation
 tests/          e2e_test.py (our simulator), thirdparty_test.py (independent simulator)
+docker-compose.yml   simulator + adapter + demo
 ```
 
-The c104 library does the protocol work (connection, heartbeat, acknowledgements, reconnect, General Interrogation after each connect). The adapter adds three things the library does not do correctly on its own (found during testing, see comments in `iec104.py` / `codec.py`):
+The c104 library does the protocol work (connection, heartbeat, acknowledgements, reconnect, General Interrogation after each connect). The adapter adds what the library does not do correctly on its own (found during testing, see comments in `iec104.py` / `codec.py`):
 
 - waits for the device's real answer to a command (c104 returns "OK" as soon as a direct command is sent),
 - keeps live updates whose type differs from the snapshot type (e.g. `M_DP_NA_1` in GI, `M_DP_TB_1` live),
-- applies the device time zone to time stamps (c104 assumes UTC).
+- applies the device time zone to time stamps (c104 assumes UTC),
+- accepts host names for devices (c104 only accepts IP addresses).
 
-Not included on purpose: TLS, redundancy, file transfer, Kafka.
+Not included on purpose: TLS, redundancy, file transfer.
 
-## Run it (Windows)
+## Run with Docker
 
-One-time setup:
+Docker runs inside WSL here, so run the commands in a WSL terminal in the project folder (`cd /mnt/d/IEC104`):
+
+```bash
+docker compose up --build -d
+```
+
+| Service | URL | What |
+|---|---|---|
+| adapter | http://localhost:8080/docs | the service: REST API + interactive docs |
+| demo | http://localhost:8000 | presentation screen |
+| simulator | IEC 104 on port 2404, small API on 8090 | fake substation |
+
+See the real traffic (every IEC 104 frame, JSON value and command):
+
+```bash
+docker compose logs -f adapter
+```
+
+```
+traffic: Client   -> Adapter  JSON command substation-A/1/5001 = OPEN
+traffic: Adapter  -> RTU      IEC 104 C_DC_NA_1 switch command SELECT OPEN, IOA 5001, request
+traffic: RTU      -> Adapter  IEC 104 C_DC_NA_1 switch command SELECT OPEN, IOA 5001, confirmation positive
+traffic: Adapter  -> RTU      IEC 104 C_DC_NA_1 switch command EXECUTE OPEN, IOA 5001, request
+traffic: RTU      -> Adapter  IEC 104 C_DC_NA_1 switch command EXECUTE OPEN, IOA 5001, confirmation positive
+traffic: RTU      -> Adapter  IEC 104 C_DC_NA_1 switch command, IOA 5001, finished
+traffic: Adapter  -> Client   JSON result: CONFIRMED in 2 ms
+traffic: RTU      -> Adapter  IEC 104 M_DP_TB_1 switch position, IOA 2001, command_result_remote
+traffic: Adapter  -> API      JSON Breaker 1 position = OFF (open)  (good, command_result_remote)
+```
+
+Stop: `docker compose down`.
+
+Notes:
+- **Keep a WSL terminal open** while you use it (e.g. the `logs -f` one). When no WSL terminal is open, WSL shuts down after a short idle time and all containers stop.
+- Ports in use? Change them without editing files: `ADAPTER_PORT=18080 DEMO_PORT=18000 IEC_PORT=12404 SIM_API_PORT=18090 docker compose up -d`, then open the demo with `http://localhost:18000/?adapter=http://localhost:18080&sim=http://localhost:18090`.
+- Only the adapter (deliverable): `docker build -f adapter/Dockerfile -t iec104-adapter .` and `docker run -p 8080:8080 -v ./config:/app/config iec104-adapter`, with the real device IP in `config/adapter.yaml`.
+
+## Run without Docker (Windows)
 
 ```powershell
 py -3.12 -m venv .venv
@@ -52,10 +90,6 @@ py -3.12 -m venv .venv
 Then 3 terminals in this folder:
 
 ```powershell
-.venv\Scripts\python tools\local_broker.py
-```
-
-```powershell
 .venv\Scripts\python simulator\simulator.py
 ```
 
@@ -63,36 +97,42 @@ Then 3 terminals in this folder:
 .venv\Scripts\python -m adapter --config config\adapter.yaml
 ```
 
-- **Demo screen:** http://localhost:8080 (see "Demo" below)
-- **API docs (try it in the browser):** http://localhost:8080/docs
-- **Latest values:** http://localhost:8080/points
-- **MQTT:** connect [MQTT Explorer](https://mqtt-explorer.com/) to `localhost:1883`, topic `iec104/#`
-
-Skip `local_broker.py` if you have Mosquitto.
+```powershell
+.venv\Scripts\python -m http.server 8000 -d demo
+```
 
 ## Demo
 
-Open http://localhost:8080. The screen has three parts:
+Open http://localhost:8000. The screen has three parts:
 
 | Part | Shows | Data comes from |
 |---|---|---|
 | **Left: Substation (RTU)** | the real breaker on site, its measurements, "local" buttons | the simulator directly (its API on port 8090), **not** the adapter |
-| **Right: Control room** | the same breaker and measurements, Open/Close buttons, power-limit set-point | **only** the adapter (JSON from the REST API) |
-| **Bottom: Live message flow** | every step: JSON command, IEC 104 frames (select, execute, confirmations), JSON published | the adapter (`GET /events`) |
+| **Right: Control room** | the same breaker and measurements, Open/Close buttons, power-limit set-point | **only** the adapter service (REST API) |
+| **Bottom: Live message flow** | every step: JSON command, IEC 104 frames (select, execute, confirmations), JSON values | the adapter service (`GET /events`) |
 
-Because the two sides get their data from different places, when both show the same state it proves the data really went through IEC 104 and the adapter.
+Because the two sides get their data from different places, when both show the same state it proves the data really went through IEC 104 and the adapter. Keep `docker compose logs -f adapter` open next to it: the same steps appear in the real service logs.
 
 Scenarios to show:
 
-1. **Control room → substation:** click **Open** on the right. The log shows: JSON command → IEC 104 SELECT → confirmation → EXECUTE → confirmation → new breaker position from the device → JSON → the screen updates. Both breakers turn green (open); current drops to 0 A.
+1. **Control room → substation:** click **Open** on the right. JSON command → IEC 104 SELECT → confirmation → EXECUTE → confirmation → new breaker position from the device → JSON → the screen updates. Current drops to 0 A.
 2. **Substation → control room:** click **Close locally** on the left (a technician on site). The device sends an IEC 104 event (`command_result_local`) → adapter → JSON → the right side updates by itself.
 3. **Refused command:** tick **Local mode** on the left, then click **Close** on the right. The device refuses (negative confirmation, shown in red); the breaker does not move.
 
-Tick **Show measurement updates** to also see the voltage/current traffic every 2 seconds.
+**Playback:** with *1 step / 2 seconds* (default), *1 step / second* or *Manual (Next button)*, new messages appear one at a time, the current step is highlighted and has a one-line plain-English explanation. The breakers change at the right step. *Live* shows everything immediately. Tick **Show measurements** to also see the voltage/current traffic.
 
-## IEC 104 → JSON
+## API
 
-MQTT topic `iec104/{device}/{ca}/{ioa}` (retained), and `GET /points`:
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | connection status per device |
+| GET | `/points?device=...` | latest value of all points |
+| GET | `/points/{device}/{ca}/{ioa}` | latest value of one point |
+| GET | `/events?after={id}` | traffic trace (IEC 104 frames, JSON, commands) |
+| POST | `/devices/{device}/interrogation` | ask the device for all values again |
+| POST | `/commands` | send a command |
+
+### IEC 104 → JSON (`GET /points/substation-A/1/1001`)
 
 ```json
 {
@@ -110,61 +150,50 @@ MQTT topic `iec104/{device}/{ca}/{ioa}` (retained), and `GET /points`:
 
 | Field | Meaning |
 |---|---|
-| `value` | `true/false` (on/off), `"ON"/"OFF"/"INTERMEDIATE"/"INDETERMINATE"` (breakers), number (x `scale` from signals.csv) |
+| `value` | `true/false` (on/off), `"ON"/"OFF"/"INTERMEDIATE"/"INDETERMINATE"` (breakers: ON = closed), number (x `scale` from signals.csv) |
 | `quality` | `good`, or the main problem: `invalid`, `stale`, `overflow`, `blocked` |
-| `reason` | `spontaneous` (changed), `interrogation` (snapshot), `periodic`, `command_result_remote` ... |
+| `reason` | `spontaneous` (changed), `interrogation` (snapshot), `periodic`, `command_result_remote` / `_local` ... |
 | `deviceTime` | device time stamp in UTC, `null` if the type has none |
 
-Device connection status: topic `iec104/{device}/status` and `GET /health`.
-
-## JSON → IEC 104 (commands)
+### JSON → IEC 104 (`POST /commands`)
 
 Only points in `signals.csv` with a `C_...` type and `writable=true` accept commands.
 
-**REST** (or use http://localhost:8080/docs):
-
-```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/commands -ContentType application/json -Body '{"device":"substation-A","ca":1,"ioa":5001,"value":"OFF"}'
+```json
+{"device": "substation-A", "ca": 1, "ioa": 5001, "value": "OPEN", "requestId": "optional-id"}
 ```
 
-**MQTT:** publish `{"value": "OFF", "requestId": "abc"}` to `iec104/substation-A/1/5001/cmd`; the result comes on `.../cmd/result` (e.g. with MQTT Explorer).
-
-Result:
+Response:
 
 ```json
-{"device": "substation-A", "ca": 1, "ioa": 5001, "value": "OFF",
- "status": "confirmed", "error": null, "durationMs": 14, "requestId": null}
+{"device": "substation-A", "ca": 1, "ioa": 5001, "name": "Breaker 1 command", "value": "OPEN",
+ "status": "confirmed", "error": null, "durationMs": 2, "requestId": "optional-id"}
 ```
 
-| `status` | Meaning |
-|---|---|
-| `confirmed` | device accepted the command |
-| `failed` | device refused it, or did not answer within `command_timeout_s` |
-| `rejected` | not sent: unknown/not writable point, bad value, device offline |
+| `status` | HTTP | Meaning |
+|---|---|---|
+| `confirmed` | 200 | device accepted the command |
+| `rejected` | 400 | not sent: unknown/not writable point, bad value, device offline |
+| `failed` | 502 | device refused it, or did not answer within `command_timeout_s` |
 
 Values: single/double command `ON`/`OFF` (also `true`/`false`, `CLOSE`/`OPEN`); step `HIGHER`/`LOWER`; set-point a number. Breakers (double commands) use select-before-operate automatically.
-
-## REST API
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | connection status per device |
-| GET | `/points?device=...` | latest value of all points |
-| GET | `/points/{device}/{ca}/{ioa}` | latest value of one point |
-| POST | `/devices/{device}/interrogation` | ask the device for all values again |
-| POST | `/commands` | send a command |
 
 ## Configuration
 
 `config/adapter.yaml`:
 
 ```yaml
+log_traffic: true              # trace every frame / JSON / command in the console (docker logs)
+command_timeout_s: 10
 devices:
-  - name: substation-A        # your name, used in topics and JSON
-    host: 127.0.0.1
+  - name: substation-A         # your name, used in the JSON
+    host: 127.0.0.1            # device IP or host name
     port: 2404
     common_addresses: [1]
-    timezone: UTC             # device clock: UTC | local | Africa/Cairo ...
+    timezone: UTC              # device clock: UTC | local | Africa/Cairo ...
+api:
+  port: 8080
+  cors_origins: ["*"]          # browser apps allowed to call the API; restrict in production
 ```
 
 **`timezone` matters:** IEC 104 time stamps have no time zone. Some devices send UTC, others local time. If it is wrong, `deviceTime` is off by hours.
@@ -186,18 +215,13 @@ substation-A,1,5001,C_DC_NA_1,Breaker 1 command,,1,true
 | 1001 / 1002 | float | Line 1 voltage / current (change every 2 s) |
 | 1003 | scaled | Transformer temperature (x 0.1 C, every 5 s) |
 | 1004 | float | Power limit (set by command 5002) |
-| 2001 | double point | Breaker 1 position (set by command 5001) |
-| 3001 | single point | Fire alarm (toggles now and then) |
+| 2001 | double point | Breaker 1 position (set by command 5001 or locally) |
+| 3001 | single point | Fire alarm (rare spontaneous event) |
 | 4001 | counter | Energy meter (periodic every 10 s) |
 | 5001 | double command | Breaker 1 open/close (select-before-operate) |
 | 5002 | set-point float | Power limit |
 
-Test options:
-
-- `--bad-quality`: sometimes sends the voltage as INVALID
-- `--refuse-commands`: refuses every command
-- `--port`, `--ca`: change port / common address
-- `--api-port`: port of the small API used by the demo screen (default 8090, 0 = off)
+Options: `--port`, `--ca`, `--api-port` (8090, 0 = off), `--api-host` (0.0.0.0 in Docker), `--bad-quality` (voltage sometimes INVALID), `--refuse-commands`.
 
 ## Testing against an independent simulator
 
@@ -241,10 +265,9 @@ What this test found and what was fixed in the adapter:
 .venv\Scripts\python tests\e2e_test.py
 ```
 
-Starts the broker, simulator and adapter **on separate test ports** (11883 / 12404 / 18080, so it can run while your normal stack is running), then checks values, JSON format, time stamps, REST, commands (confirmed, refused, invalid), and reconnect after the device restarts. Expected: `18/18 checks passed`.
+Starts the simulator and the adapter **on separate test ports** (12404 / 18080, so it can run next to your normal setup) and checks, through the REST API only: values and JSON format, time stamps, the traffic trace, commands (confirmed, refused, invalid), and reconnect after the device restarts. Expected: `19/19 checks passed`.
 
 ## Notes
 
-- **Libraries:** [c104](https://github.com/Fraunhofer-FIT-DIEN/iec104-python) (GPLv3), paho-mqtt, FastAPI, PyYAML. GPLv3 is fine for an internal PoC; check licensing before shipping a product.
-- **Security:** IEC 104 has no encryption or passwords. Run it on a private network only.
-- **Ports:** if 2404, 1883, 8080 or 8090 are in use, change them in `config/adapter.yaml` and the simulator `--port` option.
+- **Libraries:** [c104](https://github.com/Fraunhofer-FIT-DIEN/iec104-python) (GPLv3), FastAPI, PyYAML. GPLv3 is fine for an internal PoC; check licensing before shipping a product.
+- **Security:** IEC 104 has no encryption or passwords. Run it on a private network only, and restrict `cors_origins`.

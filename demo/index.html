@@ -57,14 +57,18 @@
 
   .log .tools { display: flex; gap: 16px; align-items: center; }
   .rows { margin-top: 12px; max-height: 360px; overflow: auto; border-top: 1px solid var(--line); font-size: 13px; }
-  .row { display: grid; grid-template-columns: 100px 250px 1fr; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 100px 250px 1fr; gap: 10px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
   .row.new { animation: flash 1.2s ease-out; }
+  .row.current { background: #fff8d6; box-shadow: inset 4px 0 0 #e0a800; }
+  .row .why { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  select { font: inherit; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .pending { color: #a15c00; font-size: 13px; min-width: 110px; }
   @keyframes flash { from { background: #fff5c2; } to { background: transparent; } }
   .row .t { color: var(--muted); font-family: Consolas, monospace; }
   .row.error .msg { color: #b42318; font-weight: 600; } .row.ok .msg { color: #1d7a45; font-weight: 600; }
   .actor { display: inline-block; padding: 1px 8px; border-radius: 99px; color: #fff; font-size: 12px; }
-  .a-RTU { background: var(--rtu); } .a-Adapter { background: var(--adapter); } .a-Control { background: var(--room); }
-  .a-MQTT, .a-API { background: var(--out); } .a-Technician { background: var(--tech); } .a-Screen { background: #59627a; }
+  .a-RTU { background: var(--rtu); } .a-Adapter { background: var(--adapter); } .a-Client { background: var(--room); }
+  .a-API { background: var(--out); } .a-Technician { background: var(--tech); } .a-Screen { background: #59627a; }
 </style>
 </head>
 <body>
@@ -111,7 +115,7 @@
       <div class="head">
         <div>
           <h2>Control room – via the adapter</h2>
-          <div class="sub">Everything here is JSON from the adapter (REST API)</div>
+          <div class="sub">Everything here is JSON from the adapter service (REST API)</div>
         </div>
         <span id="room-badge" class="badge">…</span>
       </div>
@@ -140,10 +144,20 @@
     <div class="head">
       <div>
         <h2>Live message flow</h2>
-        <div class="sub">Every IEC 104 message and JSON message, as it happens (newest on top)</div>
+        <div class="sub">Every IEC 104 message and JSON message (newest on top). Use Playback to show the steps one by one.</div>
       </div>
       <div class="tools">
-        <label class="toggle"><input type="checkbox" id="show-meas" onchange="renderLog()"> Show measurement updates</label>
+        <span id="pending" class="pending"></span>
+        <label class="toggle">Playback
+          <select id="speed" onchange="changeSpeed()">
+            <option value="0">Live</option>
+            <option value="1000">1 step / second</option>
+            <option value="2000" selected>1 step / 2 seconds</option>
+            <option value="manual">Manual (Next button)</option>
+          </select>
+        </label>
+        <button class="btn-ghost" id="next" onclick="reveal()">Next &#9654;</button>
+        <label class="toggle"><input type="checkbox" id="show-meas" onchange="renderLog()"> Show measurements</label>
         <button class="btn-ghost" onclick="clearLog()">Clear</button>
       </div>
     </div>
@@ -153,11 +167,16 @@
 
 <script>
 // ------------------------------------------------------------ settings
-const SIM = new URLSearchParams(location.search).get("sim") || "http://127.0.0.1:8090";
+// the adapter and the simulator are separate services; by default on the same host as this page
+const params = new URLSearchParams(location.search);
+const ADAPTER = params.get("adapter") || `http://${location.hostname || "127.0.0.1"}:8080`;
+const SIM = params.get("sim") || `http://${location.hostname || "127.0.0.1"}:8090`;
 const DEVICE = "substation-A", CA = 1;
 const IOA = { voltage: 1001, current: 1002, temperature: 1003, limit: 1004, breaker: 2001, alarm: 3001, energy: 4001 };
 
 let log = [], seq = 0, lastEventId = 0, clearedAt = "", roomBreaker = null;
+// step-by-step playback: new events wait in a queue and are shown one at a time
+let queue = [], lastReveal = 0, currentSeq = null, deviceReleased = true, pendingToast = null, holdUntil = 0;
 
 // ------------------------------------------------------------ helpers
 const $ = (id) => document.getElementById(id);
@@ -189,17 +208,88 @@ function reading(label, value, unit, quality) {
 function badge(el, text, cls) { el.textContent = text; el.className = "badge " + cls; }
 
 function addLocal(from, to, text, kind = "local") {          // events created by this screen
-  log.push({ seq: ++seq, time: new Date().toISOString(), from, to, text, kind, fresh: true });
+  addEvents([{ time: new Date().toISOString(), from, to, text, kind }]);
+}
+
+// ------------------------------------------------------------ step-by-step playback
+const speed = () => $("speed").value;                          // "0" = live, "1000", "2000", "manual"
+// a story is being shown step by step (holdUntil: a button was just clicked, its events are on the way)
+const playing = () => speed() !== "0" && (queue.length > 0 || Date.now() < holdUntil);
+
+function startStory() {                                        // called when a button is clicked
+  if (speed() !== "0") { holdUntil = Date.now() + 1500; deviceReleased = false; }
+}
+const hidden = (e) => e.kind === "measurement" && !$("show-meas").checked;
+
+function addEvents(events) {
+  events.forEach(e => e.seq = ++seq);
+  for (const e of events) {
+    if (speed() === "0" || hidden(e)) { e.fresh = true; log.push(e); }
+    else { if (!playing()) deviceReleased = false; queue.push(e); }
+  }
+  log = log.slice(-400);
   renderLog();
+}
+
+function reveal() {                                            // show the next waiting step
+  const e = queue.shift();
+  if (!e) return;
+  e.fresh = true; currentSeq = e.seq; lastReveal = Date.now();
+  log.push(e);
+  if (e.from === "Technician" || (e.from === "RTU" && e.kind === "status")) deviceReleased = true;
+  if (e.from === "Adapter" && e.to === "Client" && pendingToast) { showToast(...pendingToast); pendingToast = null; }
+  renderLog();
+}
+
+function changeSpeed() {
+  if (speed() === "0") while (queue.length) reveal();         // back to live: show everything now
+}
+
+setInterval(() => {
+  const delay = Number(speed());
+  if (queue.length && delay && Date.now() - lastReveal >= delay) reveal();
+  $("pending").textContent = queue.length ? `${queue.length} more step${queue.length > 1 ? "s" : ""}...` : "";
+  $("next").style.display = speed() === "0" ? "none" : "";
+}, 100);
+
+// one plain-English sentence per step, to read out during the demo
+function explain(e) {
+  const t = e.text;
+  if (e.from === "Technician") return "Someone on site operates the device directly, without the control room.";
+  if (e.to === "Screen") return "The control room screen now shows the new state, using only the adapter's data.";
+  if (t.startsWith("JSON command")) return "A button was clicked: the adapter receives a JSON command.";
+  if (t.startsWith("JSON result")) return t.includes("CONFIRMED") ? "The adapter answers in JSON: the device accepted the command."
+                                                                   : "The adapter answers in JSON: the command did not succeed.";
+  if (t.includes("SELECT") && t.endsWith("request")) return "Safety step 1: the adapter asks the device to get ready (select).";
+  if (t.includes("SELECT") && t.includes("positive")) return "The device answers: ready.";
+  if (t.includes("EXECUTE") && t.endsWith("request")) return "Safety step 2: the adapter tells the device to do it now (execute).";
+  if (t.includes("NEGATIVE")) return "The device REFUSES the command (for example, it is in local mode).";
+  if (t.includes("EXECUTE") && t.includes("positive")) return "The device accepted the command.";
+  if (t.includes("confirmation positive")) return "The device confirms the request.";
+  if (t.endsWith("finished")) return "The device says the action is finished.";
+  if (t.includes("general interrogation")) return "The adapter asks the device for all its current values.";
+  if (t.includes("clock sync")) return "The adapter sets the device clock.";
+  if (t.startsWith("connection")) return "The IEC 104 connection state changed.";
+  if (e.from === "RTU") {
+    if (t.endsWith("command_result_remote")) return "The device reports its new real state, changed by our command.";
+    if (t.endsWith("command_result_local")) return "The device reports its new real state, changed on site.";
+    if (t.endsWith("spontaneous")) return "The device reports a change by itself.";
+    if (t.endsWith("interrogation")) return "Part of the full snapshot the adapter asked for.";
+    return "The device sends a value.";
+  }
+  if (t.startsWith("JSON")) return "The adapter converted it to JSON; clients get it from the API.";
+  return "";
 }
 
 // ------------------------------------------------------------ left: field device
 async function refreshDevice() {
   try {
     const [, s] = await getJson(`${SIM}/state`);
-    drawBreaker($("sim-svg"), s.breaker);
-    $("sim-state").textContent = s.breaker;
-    $("sim-state").className = "state " + s.breaker;
+    if (!playing() || deviceReleased) {                        // during playback, wait for the right step
+      drawBreaker($("sim-svg"), s.breaker);
+      $("sim-state").textContent = s.breaker;
+      $("sim-state").className = "state " + s.breaker;
+    }
     $("local-mode").checked = s.localMode;
     s.localMode ? badge($("sim-badge"), "LOCAL MODE", "warn")
                 : badge($("sim-badge"), s.clientConnected ? "adapter connected" : "no IEC 104 client", s.clientConnected ? "ok" : "bad");
@@ -210,6 +300,7 @@ async function refreshDevice() {
 }
 
 async function operateLocally(state) {
+  startStory();
   addLocal("Technician", "RTU", `operates breaker on site: ${state} (not through the adapter)`);
   await fetch(`${SIM}/breaker`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) });
   refreshDevice();
@@ -223,16 +314,18 @@ async function setLocalMode(enabled) {
 // ------------------------------------------------------------ right: control room (adapter only)
 async function refreshControlRoom() {
   try {
-    const [, points] = await getJson(`/points?device=${DEVICE}`);
+    const [, points] = await getJson(`${ADAPTER}/points?device=${DEVICE}`);
     const p = Object.fromEntries(points.filter(x => x.ca === CA).map(x => [x.ioa, x]));
     const b = p[IOA.breaker];
     const state = b ? (b.value === "ON" ? "CLOSED" : b.value === "OFF" ? "OPEN" : b.value) : "…";
-    drawBreaker($("room-svg"), state);
-    $("room-state").textContent = state;
-    $("room-state").className = "state " + state;
-    if (b) $("room-meta").textContent = `IOA ${b.ioa} · ${b.type} · ${b.reason} · ${fmtTime(b.receivedTime)}`;
-    if (roomBreaker && state !== roomBreaker) addLocal("Adapter", "Screen", `control room now shows breaker ${state}`, "ok");
-    roomBreaker = state;
+    if (!playing()) {                                          // during playback, update at the end of the story
+      drawBreaker($("room-svg"), state);
+      $("room-state").textContent = state;
+      $("room-state").className = "state " + state;
+      if (b) $("room-meta").textContent = `IOA ${b.ioa} · ${b.type} · ${b.reason} · ${fmtTime(b.receivedTime)}`;
+      if (roomBreaker && state !== roomBreaker) addLocal("Adapter", "Screen", `control room now shows breaker ${state}`, "ok");
+      roomBreaker = state;
+    }
 
     const v = (k) => p[IOA[k]] || {};
     $("room-readings").innerHTML =
@@ -241,23 +334,26 @@ async function refreshControlRoom() {
       reading("Fire alarm", v("alarm").value === undefined ? undefined : v("alarm").value ? "ALARM" : "normal", "", v("alarm").quality) +
       reading("Energy", v("energy").value, "kWh", v("energy").quality);
 
-    const [, h] = await getJson("/health");
+    const [, h] = await getJson(`${ADAPTER}/health`);
     const d = h.devices[DEVICE];
     d && d.connected ? badge($("room-badge"), "IEC 104 link up", "ok") : badge($("room-badge"), "IEC 104 link down", "bad");
   } catch { badge($("room-badge"), "adapter not reachable", "bad"); }
 }
 
+function showToast(text, ok) { $("toast").className = "toast " + (ok ? "ok" : "bad"); $("toast").textContent = text; }
+
 async function sendCommand(ioa, value) {
+  startStory();
   document.querySelectorAll(".cmd").forEach(b => b.disabled = true);
-  $("toast").className = "toast"; $("toast").textContent = `Sending ${value}…`;
+  $("toast").className = "toast"; $("toast").textContent = `Sending ${value}...`;
   try {
-    const [, r] = await getJson("/commands", { method: "POST", headers: { "Content-Type": "application/json" },
+    const [, r] = await getJson(`${ADAPTER}/commands`, { method: "POST", headers: { "Content-Type": "application/json" },
                                                body: JSON.stringify({ device: DEVICE, ca: CA, ioa, value }) });
     const ok = r.status === "confirmed";
-    $("toast").className = "toast " + (ok ? "ok" : "bad");
-    $("toast").textContent = ok ? `✓ ${value} confirmed by the device in ${r.durationMs} ms` : `✗ ${r.status}: ${r.error}`;
+    const toast = [ok ? `✓ ${value} confirmed by the device in ${r.durationMs} ms` : `✗ ${r.status}: ${r.error}`, ok];
+    if (speed() === "0") showToast(...toast); else pendingToast = toast;   // shown at the "JSON result" step
   } catch (e) {
-    $("toast").className = "toast bad"; $("toast").textContent = "✗ adapter not reachable";
+    showToast("✗ adapter not reachable", false);
   }
   document.querySelectorAll(".cmd").forEach(b => b.disabled = false);
 }
@@ -265,23 +361,21 @@ async function sendCommand(ioa, value) {
 // ------------------------------------------------------------ bottom: message flow
 async function refreshLog() {
   try {
-    const [, events] = await getJson(`/events?after=${lastEventId}`);
+    const [, events] = await getJson(`${ADAPTER}/events?after=${lastEventId}`);
     if (!events.length) return;
     lastEventId = events[events.length - 1].id;
-    events.forEach(e => { e.fresh = true; e.seq = ++seq; });
-    log.push(...events);
-    log = log.slice(-400);
-    renderLog();
+    addEvents(events);
   } catch { /* adapter down: the badge already shows it */ }
 }
 
 function renderLog() {
   const showMeas = $("show-meas").checked;
   const rows = log.filter(e => e.time > clearedAt && (showMeas || e.kind !== "measurement"))
-                  .sort((a, b) => a.time === b.time ? b.seq - a.seq : a.time < b.time ? 1 : -1).slice(0, 150);
+                  .sort((a, b) => b.seq - a.seq).slice(0, 150);
   const actor = (name) => `<span class="actor a-${name.split(/[ /]/)[0]}">${name}</span>`;
-  $("rows").innerHTML = rows.map(e => `<div class="row ${e.kind} ${e.fresh ? "new" : ""}">
-      <span class="t">${fmtTime(e.time)}</span><span>${actor(e.from)} → ${actor(e.to)}</span><span class="msg">${esc(e.text)}</span></div>`).join("");
+  $("rows").innerHTML = rows.map(e => `<div class="row ${e.kind} ${e.fresh ? "new" : ""} ${e.seq === currentSeq && speed() !== "0" ? "current" : ""}">
+      <span class="t">${fmtTime(e.time)}</span><span>${actor(e.from)} → ${actor(e.to)}</span>
+      <span class="msg">${esc(e.text)}<span class="why">${esc(explain(e))}</span></span></div>`).join("");
   log.forEach(e => e.fresh = false);
 }
 
@@ -289,7 +383,7 @@ function clearLog() { clearedAt = new Date().toISOString(); renderLog(); }
 
 // ------------------------------------------------------------ start
 async function startLog() {        // show only the recent history on first load
-  const [, events] = await getJson("/events");
+  const [, events] = await getJson(`${ADAPTER}/events`);
   lastEventId = events.length ? events[events.length - 1].id : 0;
   log = events.filter(e => e.kind !== "measurement").slice(-30);
   log.forEach(e => e.seq = ++seq);

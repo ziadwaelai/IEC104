@@ -1,14 +1,19 @@
 """
-Event log for the demo screen: what happened, in order (IEC 104 frames, JSON, commands).
-The screen reads it with GET /events?after=<last id>.
+Traffic trace: what happened, in order (IEC 104 frames, JSON values, commands).
+Clients read it with GET /events?after=<last id>; each event is also printed to the console (docker logs).
 """
+import logging
 import struct
 import threading
+import time
 from collections import deque
+from datetime import datetime, timedelta, timezone
 
 import c104
 
 from . import codec
+
+log = logging.getLogger("traffic")
 
 LABELS = {
     "M_SP": "single point", "M_DP": "switch position", "M_ME": "measurement", "M_IT": "counter",
@@ -63,17 +68,45 @@ def _command_value(type_name: str, elements: str) -> str:
 
 
 class EventLog:
-    def __init__(self, size: int = 500):
+    """Last events in memory (GET /events) and, optionally, one console line per event (docker logs)."""
+
+    def __init__(self, size: int = 500, log_to_console: bool = True):
         self._items: deque[dict] = deque(maxlen=size)
         self._next_id = 1
         self._lock = threading.Lock()
+        if log_to_console:
+            threading.Thread(target=self._print_loop, daemon=True).start()
 
-    def add(self, source: str, target: str, text: str, kind: str = "system") -> None:
+    def add(self, source: str, target: str, text: str, kind: str = "system", ioa: int | None = None) -> None:
         with self._lock:
-            self._items.append({"id": self._next_id, "time": codec.now(), "from": source,
-                                "to": target, "text": text, "kind": kind})
-            self._next_id += 1
+            event = {"id": 0, "time": codec.now(), "from": source, "to": target, "text": text, "kind": kind, "ioa": ioa}
+            items = list(self._items)
+            # c104 may report the JSON value before the raw frame that carried it:
+            # put an incoming frame before the JSON made from it (same IOA, last few events)
+            pos = len(items)
+            if source == "RTU" and ioa is not None:
+                while pos > 0 and len(items) - pos < 3 and items[pos - 1]["ioa"] == ioa \
+                        and items[pos - 1]["text"].startswith("JSON"):
+                    pos -= 1
+            items.insert(pos, event)
+            first_id = items[pos + 1]["id"] if pos + 1 < len(items) else self._next_id
+            for i, e in enumerate(items[pos:]):      # keep ids in order of position
+                e["id"] = first_id + i
+            self._next_id = items[-1]["id"] + 1
+            self._items = deque(items, maxlen=self._items.maxlen)
 
     def after(self, event_id: int) -> list[dict]:
         with self._lock:
             return [e for e in self._items if e["id"] > event_id]
+
+    def _print_loop(self) -> None:
+        """Print events to the console a moment late, so they appear in the corrected order."""
+        printed = 0
+        while True:
+            time.sleep(0.2)
+            ready_before = datetime.now(timezone.utc) - timedelta(seconds=0.15)   # let late frames be re-ordered first
+            for e in self.after(printed):
+                if datetime.fromisoformat(e["time"].replace("Z", "+00:00")) > ready_before:
+                    break
+                log.info("%-8s -> %-8s %s", e["from"], e["to"], e["text"])
+                printed = e["id"]

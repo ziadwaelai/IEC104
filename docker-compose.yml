@@ -1,0 +1,32 @@
+# Demo stack:  docker compose up --build -d
+#   adapter    http://localhost:8080/docs   (the service: IEC 104 <-> JSON)
+#   demo       http://localhost:8000        (presentation screen)
+#   simulator  IEC 104 on :2404, demo API on :8090
+# Traffic:     docker compose logs -f adapter
+# Host ports can be changed with ADAPTER_PORT, DEMO_PORT, IEC_PORT, SIM_API_PORT.
+services:
+  simulator:
+    build: { context: ., dockerfile: simulator/Dockerfile }
+    ports:
+      - "${IEC_PORT:-2404}:2404"
+      - "${SIM_API_PORT:-8090}:8090"
+    restart: unless-stopped
+
+  adapter:
+    build: { context: ., dockerfile: adapter/Dockerfile }
+    command: ["python", "-m", "adapter", "--config", "config/adapter.docker.yaml"]
+    volumes:
+      - ./config:/app/config:ro
+    ports:
+      - "${ADAPTER_PORT:-8080}:8080"
+    depends_on: [simulator]
+    restart: unless-stopped
+
+  demo:
+    image: nginx:alpine
+    volumes:
+      - ./demo:/usr/share/nginx/html:ro
+    ports:
+      - "${DEMO_PORT:-8000}:80"
+    depends_on: [adapter]
+    restart: unless-stopped

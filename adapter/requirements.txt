@@ -1,0 +1,5 @@
+c104>=2.2,<3       # IEC 104 protocol
+fastapi>=0.110     # REST API
+uvicorn>=0.30
+PyYAML>=6.0
+tzdata             # time zones
