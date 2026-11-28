@@ -4,6 +4,7 @@ heartbeats, acknowledgements and reconnects).
 
   - receive: every value from a device  -> on_value(dict)
   - send:    send_command(...)           -> waits for the device answer -> dict
+  - every IEC 104 data frame in/out      -> on_frame(device, "in"/"out", frame) (for the demo log)
 
 Note: no `from __future__ import annotations` in this file: c104 checks the real
 type hints of callback functions.
@@ -31,10 +32,12 @@ class CommandError(Exception):
 
 
 class Iec104:
-    def __init__(self, settings: Settings, on_value: Callable[[dict], None], on_status: Callable[[dict], None]):
+    def __init__(self, settings: Settings, on_value: Callable[[dict], None], on_status: Callable[[dict], None],
+                 on_frame: Callable[[str, str, dict], None] | None = None):
         self.settings = settings
         self.on_value = on_value
         self.on_status = on_status
+        self.on_frame = on_frame
         self.devices = {d.name: d for d in settings.devices}
         self.connections: dict[str, c104.Connection] = {}
         self._names: dict[tuple[str, int], str] = {}         # (ip, port) -> device name
@@ -55,6 +58,7 @@ class Iec104:
             conn.on_state_change(callable=self._on_state_change)
             conn.on_unexpected_message(callable=self._on_unexpected_message)
             conn.on_receive_raw(callable=self._on_receive_raw)
+            conn.on_send_raw(callable=self._on_send_raw)
 
         # command points must exist before we can send to them
         for p in settings.points.values():
@@ -153,7 +157,7 @@ class Iec104:
                 raise CommandError("another command for this point is still running")
             waiting = self._waiting[key] = {"event": threading.Event(), "answer": None}
 
-        started = time.monotonic()
+        started = time.perf_counter()
         try:
             # For select-before-operate c104 sends select + execute itself. For direct commands
             # it returns right after sending, so we wait for the device answer (_on_receive_raw).
@@ -170,17 +174,25 @@ class Iec104:
             "device": device, "ca": ca, "ioa": ioa, "name": point.name, "value": value,
             "status": "confirmed" if answer == "confirmed" else "failed",
             "error": None if answer == "confirmed" else COMMAND_ERRORS.get(answer, f"device answered: {answer}"),
-            "durationMs": int((time.monotonic() - started) * 1000),
+            "durationMs": int((time.perf_counter() - started) * 1000),
             "time": codec.now(),
         }
 
+    def _on_send_raw(self, connection: c104.Connection, data: bytes) -> None:
+        frame = self._decode(data)
+        if frame and self.on_frame:
+            self.on_frame(self._names.get((connection.ip, connection.port), "?"), "out", frame)
+
     def _on_receive_raw(self, connection: c104.Connection, data: bytes) -> None:
-        """Catch the device answer (activation confirmation) to a command we are waiting for."""
-        if not self._waiting or len(data) < 7 or not 45 <= data[6] <= 64:   # byte 6 = type id
+        frame = self._decode(data)
+        if not frame:
             return
-        frame = c104.explain_bytes_dict(apdu=data)
-        key = (self._names.get((connection.ip, connection.port)), frame["commonAddress"],
-               frame["firstInformationObjectAddress"])
+        device = self._names.get((connection.ip, connection.port), "?")
+        if self.on_frame:
+            self.on_frame(device, "in", frame)
+
+        # catch the device answer (activation confirmation) to a command we are waiting for
+        key = (device, frame["commonAddress"], frame["firstInformationObjectAddress"])
         waiting = self._waiting.get(key)
         if not waiting or frame["select"]:            # not ours, or only the "select" step
             return
@@ -192,6 +204,16 @@ class Iec104:
         else:
             return
         waiting["event"].set()
+
+    @staticmethod
+    def _decode(data: bytes) -> dict | None:
+        """Raw APDU -> dict, only for I-frames (data). S/U frames (acks, heartbeat) -> None."""
+        if len(data) < 7 or data[2] & 0x01:
+            return None
+        try:
+            return c104.explain_bytes_dict(apdu=data)
+        except Exception:
+            return None
 
     def _connected(self, device: str) -> c104.Connection:
         conn = self.connections.get(device)

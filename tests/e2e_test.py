@@ -72,7 +72,7 @@ def check(label, cond, detail=""):
 try:
     write_test_config()
     start("broker", ["tools/local_broker.py", "--port", str(MQTT_PORT)]); time.sleep(2)
-    start("simulator", ["simulator/simulator.py", "--port", str(IEC_PORT)]); time.sleep(1)
+    start("simulator", ["simulator/simulator.py", "--port", str(IEC_PORT), "--api-port", "0"]); time.sleep(1)
     start("adapter", ["-m", "adapter", "--config", str(TEST_CONFIG)])
 
     sub = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="e2e-test-subscriber")
@@ -121,7 +121,7 @@ try:
 
     # 4. refused command (negative confirmation)
     stop("simulator"); time.sleep(1)
-    start("simulator", ["simulator/simulator.py", "--port", str(IEC_PORT), "--refuse-commands"]); time.sleep(8)
+    start("simulator", ["simulator/simulator.py", "--port", str(IEC_PORT), "--api-port", "0", "--refuse-commands"]); time.sleep(8)
     code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 5001, "value": "ON"})
     check("refused breaker command reported as failed", r["status"] == "failed" and "refused" in r["error"], r.get("error", ""))
     code, r = http("POST", "/commands", {"device": "substation-A", "ca": 1, "ioa": 5002, "value": 99})

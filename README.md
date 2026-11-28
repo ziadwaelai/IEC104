@@ -21,8 +21,10 @@ adapter/
   codec.py      convert values IEC 104 <-> JSON (value, quality, reason, time)
   mqtt.py       MQTT publish / subscribe
   config.py     read adapter.yaml + signals.csv
+  events.py     event log for the demo screen (GET /events)
+  static/index.html   the demo screen (GET /)
 simulator/
-  simulator.py  fake IEC 104 device for testing
+  simulator.py  fake substation (IEC 104 server) + small API for the demo screen
 config/
   adapter.yaml  settings: devices, MQTT, API
   signals.csv   name / unit / scale of points, and which command points exist
@@ -61,11 +63,32 @@ Then 3 terminals in this folder:
 .venv\Scripts\python -m adapter --config config\adapter.yaml
 ```
 
+- **Demo screen:** http://localhost:8080 (see "Demo" below)
 - **API docs (try it in the browser):** http://localhost:8080/docs
 - **Latest values:** http://localhost:8080/points
 - **MQTT:** connect [MQTT Explorer](https://mqtt-explorer.com/) to `localhost:1883`, topic `iec104/#`
 
 Skip `local_broker.py` if you have Mosquitto.
+
+## Demo
+
+Open http://localhost:8080. The screen has three parts:
+
+| Part | Shows | Data comes from |
+|---|---|---|
+| **Left: Substation (RTU)** | the real breaker on site, its measurements, "local" buttons | the simulator directly (its API on port 8090), **not** the adapter |
+| **Right: Control room** | the same breaker and measurements, Open/Close buttons, power-limit set-point | **only** the adapter (JSON from the REST API) |
+| **Bottom: Live message flow** | every step: JSON command, IEC 104 frames (select, execute, confirmations), JSON published | the adapter (`GET /events`) |
+
+Because the two sides get their data from different places, when both show the same state it proves the data really went through IEC 104 and the adapter.
+
+Scenarios to show:
+
+1. **Control room → substation:** click **Open** on the right. The log shows: JSON command → IEC 104 SELECT → confirmation → EXECUTE → confirmation → new breaker position from the device → JSON → the screen updates. Both breakers turn green (open); current drops to 0 A.
+2. **Substation → control room:** click **Close locally** on the left (a technician on site). The device sends an IEC 104 event (`command_result_local`) → adapter → JSON → the right side updates by itself.
+3. **Refused command:** tick **Local mode** on the left, then click **Close** on the right. The device refuses (negative confirmation, shown in red); the breaker does not move.
+
+Tick **Show measurement updates** to also see the voltage/current traffic every 2 seconds.
 
 ## IEC 104 → JSON
 
@@ -174,6 +197,7 @@ Test options:
 - `--bad-quality`: sometimes sends the voltage as INVALID
 - `--refuse-commands`: refuses every command
 - `--port`, `--ca`: change port / common address
+- `--api-port`: port of the small API used by the demo screen (default 8090, 0 = off)
 
 ## Testing against an independent simulator
 
@@ -223,4 +247,4 @@ Starts the broker, simulator and adapter **on separate test ports** (11883 / 124
 
 - **Libraries:** [c104](https://github.com/Fraunhofer-FIT-DIEN/iec104-python) (GPLv3), paho-mqtt, FastAPI, PyYAML. GPLv3 is fine for an internal PoC; check licensing before shipping a product.
 - **Security:** IEC 104 has no encryption or passwords. Run it on a private network only.
-- **Ports:** if 2404, 1883 or 8080 are in use, change them in `config/adapter.yaml` and the simulator `--port` option.
+- **Ports:** if 2404, 1883, 8080 or 8090 are in use, change them in `config/adapter.yaml` and the simulator `--port` option.
