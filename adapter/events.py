@@ -77,9 +77,11 @@ class EventLog:
         if log_to_console:
             threading.Thread(target=self._print_loop, daemon=True).start()
 
-    def add(self, source: str, target: str, text: str, kind: str = "system", ioa: int | None = None) -> None:
+    def add(self, source: str, target: str, text: str, kind: str = "system", ioa: int | None = None,
+            raw: str | None = None) -> None:
         with self._lock:
-            event = {"id": 0, "time": codec.now(), "from": source, "to": target, "text": text, "kind": kind, "ioa": ioa}
+            event = {"id": 0, "time": codec.now(), "from": source, "to": target, "text": text, "kind": kind,
+                     "ioa": ioa, "raw": raw}
             items = list(self._items)
             # c104 may report the JSON value before the raw frame that carried it:
             # put an incoming frame before the JSON made from it (same IOA, last few events)
@@ -108,5 +110,5 @@ class EventLog:
             for e in self.after(printed):
                 if datetime.fromisoformat(e["time"].replace("Z", "+00:00")) > ready_before:
                     break
-                log.info("%-8s -> %-8s %s", e["from"], e["to"], e["text"])
+                log.info("%-8s -> %-8s %s%s", e["from"], e["to"], e["text"], f"  [{e['raw']}]" if e["raw"] else "")
                 printed = e["id"]

@@ -1,0 +1,17 @@
+# Adapter settings for the independent simulator in docker-compose (profile "thirdparty")
+log_level: INFO
+log_traffic: true
+signals_file: signals.csv
+command_timeout_s: 10
+
+devices:
+  - name: rtu-sim
+    host: thirdparty-rtu          # service name in docker-compose.yml
+    port: 2405
+    common_addresses: [5]
+    timezone: UTC                 # the simulator sends its local clock; inside Docker that is UTC
+
+api:
+  host: 0.0.0.0
+  port: 8080
+  cors_origins: ["*"]

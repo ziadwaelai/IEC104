@@ -115,6 +115,26 @@
   @keyframes slidein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; } }
   .msg.current { background: linear-gradient(90deg, rgba(255,214,102,.18), rgba(255,214,102,.05)); }
   .msg.current .t { color: var(--ink); font-weight: 700; }
+  .logv { height: 520px; overflow-y: auto; }
+  .lrow { display: grid; grid-template-columns: 92px 30px 200px 1fr; gap: 10px; padding: 9px 14px; border-bottom: 1px solid #eef0f3;
+          border-left: 4px solid transparent; align-items: start; }
+  .lrow.iec { border-left-color: var(--iec); } .lrow.json { border-left-color: var(--json); } .lrow.bad { border-left-color: var(--bad); }
+  .lrow.new { animation: slidein .45s ease-out; }
+  .lrow.current { background: #fff8e1; }
+  .lt { font: 12px Consolas, monospace; color: #8b929c; padding-top: 2px; }
+  .ls { font-size: 11px; font-weight: 700; color: #fff; background: #9aa1ab; border-radius: 10px; text-align: center; height: 18px; line-height: 18px; margin-top: 1px; }
+  .lrow.current .ls { background: var(--ink); }
+  .ls:empty { background: none; }
+  .la { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 99px; color: #fff; font-size: 11px; font-weight: 600; }
+  .c-RTU { background: var(--iec); } .c-Adapter { background: #3d4452; } .c-Client, .c-API { background: var(--json); }
+  .c-Technician { background: #8a5a2b; } .c-Screen { background: #6b7280; }
+  .lx { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .lrow.bad .lx { color: var(--bad); }
+  .le { font-size: 12px; color: var(--muted); margin-top: 1px; }
+  .lrow code { display: inline-block; margin-top: 4px; font: 11px Consolas, monospace; color: #6b4a1d; background: #fbf3e6;
+               border: 1px solid #f0dfc4; border-radius: 4px; padding: 1px 6px; word-break: break-all; }
+  .lrow code b { color: #9aa1ab; font-weight: 400; margin-right: 6px; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; }
 
   /* ---------- control room HMI (ISA-101 style) ---------- */
@@ -179,7 +199,7 @@
 
 <main>
   <!-- ===================== FIELD DEVICE (read from the simulator, not the adapter) ===================== -->
-  <section class="rtu">
+  <section class="rtu" id="rtu">
     <div class="plate">
       <div class="name">Substation A · Bay 1</div>
       <div class="model">RTU · IEC 60870-5-104 server · CA 1 · TCP 2404</div>
@@ -218,6 +238,10 @@
   <section class="flow">
     <div class="flow-head">
       <h2>Message flow</h2>
+      <div class="seg" id="view">
+        <button data-v="log" class="on">Log</button>
+        <button data-v="diagram">Diagram</button>
+      </div>
       <div class="tools">
         <div class="seg" id="speed">
           <button data-v="0">Live</button>
@@ -235,8 +259,11 @@
       <div><div class="txt" id="cap-txt">Click a button on the device or in the control room.</div>
            <div class="sub" id="cap-sub">Each message is shown one by one, with what it means.</div></div>
     </div>
-    <div class="lanes"><span></span><span class="l-rtu">RTU (device)</span><span class="l-ad">ADAPTER SERVICE</span><span class="l-cl">CONTROL ROOM (client)</span></div>
-    <div class="seq" id="seq"><div class="empty" id="empty">No messages yet</div></div>
+    <div class="logv" id="logv"></div>
+    <div id="diagram" style="display:none">
+      <div class="lanes"><span></span><span class="l-rtu">RTU (device)</span><span class="l-ad">ADAPTER SERVICE</span><span class="l-cl">CONTROL ROOM (client)</span></div>
+      <div class="seq" id="seq"><div class="empty" id="empty">No messages yet</div></div>
+    </div>
   </section>
 
   <!-- ===================== CONTROL ROOM (only adapter data) ===================== -->
@@ -261,13 +288,13 @@
         <div class="meters" id="meters"></div>
       </div>
       <div class="box trend">
-        <h3>Line 1 voltage · last 2 min</h3>
+        <h3 id="trend-title">Line 1 voltage · last 2 min</h3>
         <svg id="trend" viewBox="0 0 400 60" preserveAspectRatio="none"></svg>
       </div>
-      <div class="row2">
+      <div class="row2" id="extras">
         <div class="box"><h3>Power limit</h3>
           <div class="kv"><b id="limit-val">—</b>set-point MW</div>
-          <div class="sp"><input type="number" id="limit" value="45" step="0.5"><button onclick="sendCommand(5002, Number($('limit').value))">Send</button></div>
+          <div class="sp"><input type="number" id="limit" value="45" step="0.5"><button onclick="sendCommand(PROFILE.cmd.limit, Number($('limit').value))">Send</button></div>
         </div>
         <div class="box"><h3>Energy</h3><div class="kv"><b id="energy-val">—</b>kWh total</div></div>
       </div>
@@ -302,13 +329,33 @@
 const params = new URLSearchParams(location.search);
 const ADAPTER = params.get("adapter") || `http://${location.hostname || "127.0.0.1"}:8080`;
 const SIM = params.get("sim") || `http://${location.hostname || "127.0.0.1"}:8090`;
-const DEVICE = "substation-A", CA = 1;
-const IOA = { voltage: 1001, current: 1002, temperature: 1003, limit: 1004, breaker: 2001, alarm: 3001, energy: 4001 };
-const METERS = [ // name, ioa, unit, min, max, normal band
-  ["Voltage L1", IOA.voltage, "kV", 100, 160, [125, 140]],
-  ["Current L1", IOA.current, "A", 0, 600, [0, 500]],
-  ["Transformer", IOA.temperature, "°C", 0, 100, [20, 70]],
-];
+// window of the independent device (Docker: shown in the browser through noVNC)
+const DEVICE_WINDOW = params.get("devwin") || `http://${location.hostname || "127.0.0.1"}:6080/vnc.html?autoconnect=1&resize=scale`;
+// Which device the demo talks to. ?profile=thirdparty = the independent IEC104-RTU-Simulator
+const PROFILES = {
+  simulator: {                                   // our simulator (default)
+    device: "substation-A", ca: 1, deviceApi: true,
+    ioa: { voltage: 1001, breaker: 2001, alarm: 3001, limit: 1004, energy: 4001 },
+    cmd: { breaker: 5001, limit: 5002 },
+    meters: [ // name, ioa, unit, min, max, normal band
+      ["Voltage L1", 1001, "kV", 100, 160, [125, 140]],
+      ["Current L1", 1002, "A", 0, 600, [0, 500]],
+      ["Transformer", 1003, "°C", 0, 100, [20, 70]],
+    ],
+  },
+  thirdparty: {                                  // IEC104-RTU-Simulator (config/thirdparty/)
+    device: "rtu-sim", ca: 5, deviceApi: false,
+    ioa: { voltage: 1001, breaker: 2001, alarm: 3002 },
+    cmd: { breaker: 7001 },
+    meters: [
+      ["Voltage", 1001, "kV", 200, 260, [220, 240]],
+      ["Frequency", 1002, "Hz", 49, 51, [49.8, 50.2]],
+      ["Temperature", 1003, "°C", 0, 100, [20, 70]],
+    ],
+  },
+};
+const PROFILE = PROFILES[params.get("profile")] || PROFILES.simulator;
+const DEVICE = PROFILE.device, CA = PROFILE.ca, IOA = PROFILE.ioa, METERS = PROFILE.meters;
 
 // ============================================================ state
 let log = [], seq = 0, lastEventId = 0, clearedSeq = 0, roomBreaker = null, localMode = false;
@@ -417,9 +464,41 @@ function shortLabel(e) {                      // [title, detail] for the arrow
 // ============================================================ message flow rendering
 const LANE = { RTU: 1, Technician: 1, Adapter: 3, Client: 5, API: 5, Screen: 5 };   // sixths of the track width
 
+const view = () => document.querySelector("#view .on").dataset.v;
+document.querySelectorAll("#view button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#view button").forEach(x => x.classList.toggle("on", x === b));
+  $("logv").style.display = view() === "log" ? "" : "none";
+  $("diagram").style.display = view() === "diagram" ? "" : "none";
+  renderFlow();
+});
+
+function colorOf(e) {
+  if (e.kind === "error" || e.text.includes("NEGATIVE")) return "bad";
+  if (e.text.startsWith("JSON")) return "json";
+  if (e.text.startsWith("IEC 104")) return "iec";
+  return "";
+}
+
+function renderLog(rows) {                    // detailed log: every real message, newest on top
+  const chip = (name) => `<span class="chip c-${name.split(" ")[0]}">${esc(name === "Client" ? "Control room" : name)}</span>`;
+  $("logv").innerHTML = rows.length ? rows.slice().reverse().map(e => {
+    const cls = ["lrow", colorOf(e), e.fresh ? "new" : "", e.seq === currentSeq && speed() !== "0" ? "current" : ""].join(" ");
+    const raw = e.raw ? `<code><b>bytes</b>${esc(e.raw)}</code>` : "";
+    return `<div class="${cls}"><span class="lt">${fmtTime(e.time)}</span><span class="ls">${e.step ?? ""}</span>
+      <span class="la">${chip(e.from)}→${chip(e.to)}</span>
+      <div><div class="lx">${esc(e.text)}</div><div class="le">${esc(explain(e))}</div>${raw}</div></div>`;
+  }).join("") : `<div style="padding:40px;text-align:center;color:var(--muted)">No messages yet</div>`;
+  $("logv").scrollTop = 0;
+}
+
 function renderFlow() {
   const rows = log.filter(e => e.seq > clearedSeq && !hidden(e)).sort((a, b) => a.seq - b.seq).slice(-120);
-  $("empty").style.display = rows.length ? "none" : "";
+  if (view() === "log") renderLog(rows); else renderDiagram(rows);
+  log.forEach(e => e.fresh = false);
+  renderCaption();
+}
+
+function renderDiagram(rows) {
   const html = rows.map(e => {
     const cls = ["msg", e.fresh ? "new" : "", e.seq === currentSeq && speed() !== "0" ? "current" : ""].join(" ");
     let body;
@@ -441,8 +520,9 @@ function renderFlow() {
   const box = $("seq");
   box.innerHTML = `<div class="empty" id="empty" style="display:${rows.length ? "none" : ""}">No messages yet</div>` + html;
   box.scrollTop = box.scrollHeight;
-  log.forEach(e => e.fresh = false);
+}
 
+function renderCaption() {
   const cur = log.find(e => e.seq === currentSeq);
   if (cur && speed() !== "0") {
     $("cap-num").innerHTML = `${cur.step}${queue.length ? `<small style="font-size:9px;font-weight:400">of ${cur.step + queue.length}</small>` : ""}`;
@@ -539,7 +619,7 @@ function meterHtml([name, ioa, unit, min, max, band], p) {
 
 function drawTrend() {
   if (trend.length < 2) return;
-  const lo = 125, hi = 140, n = 60;
+  const [lo, hi] = METERS[0][5], n = 60;
   const pts = trend.slice(-n).map((v, i, a) => `${(i / (n - 1)) * 400},${60 - ((v - lo) / (hi - lo)) * 56 - 2}`).join(" ");
   $("trend").innerHTML = `<line x1="0" y1="30" x2="400" y2="30" stroke="#c3c8cf" stroke-dasharray="3 3"/>
     <polyline points="${pts}" fill="none" stroke="#2b2f36" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`;
@@ -567,12 +647,13 @@ async function refreshControlRoom() {
     const alarm = p[IOA.alarm];
     const active = alarm && alarm.value === true;
     $("alarm").className = "alarm" + (active ? " active" : "");
-    $("alarm").textContent = active ? `⚠ ALARM · Fire alarm Substation A · ${fmtTime(alarm.receivedTime)}` : "No active alarms";
+    $("alarm").textContent = active ? `⚠ ALARM · ${alarm.name || "Alarm"} · ${DEVICE} · ${fmtTime(alarm.receivedTime)}` : "No active alarms";
 
     const [, h] = await getJson(`${ADAPTER}/health`);
     const up = h.devices[DEVICE]?.connected;
     $("link").textContent = up ? "RTU LINK UP" : "RTU LINK DOWN";
     $("link").className = "link " + (up ? "up" : "down");
+    if (!PROFILE.deviceApi) $("led-comm").className = "led " + (up ? "on-green blink" : "on-red");
   } catch { $("link").textContent = "ADAPTER OFFLINE"; $("link").className = "link down"; }
 }
 
@@ -581,7 +662,7 @@ function openDialog() { picked = null; $("dlg-state").textContent = $("hmi-state
   $("dlg-go").disabled = true; ["dlg-close", "dlg-open"].forEach(id => $(id).classList.remove("sel")); $("dlg-bg").classList.add("show"); }
 function closeDialog() { $("dlg-bg").classList.remove("show"); }
 function pick(action) { picked = action; $("dlg-close").classList.toggle("sel", action === "CLOSE"); $("dlg-open").classList.toggle("sel", action === "OPEN"); $("dlg-go").disabled = false; }
-function executeDialog() { closeDialog(); if (picked) sendCommand(5001, picked); }
+function executeDialog() { closeDialog(); if (picked) sendCommand(PROFILE.cmd.breaker, picked); }
 
 function showResult(text, ok) { $("result").className = "result " + (ok ? "ok" : "bad"); $("result").textContent = text; }
 
@@ -599,16 +680,38 @@ async function sendCommand(ioa, value) {
 
 // ============================================================ start
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false }); }, 1000);
+function externalDevicePanel() {           // the independent simulator has no API: point to its own window
+  $("rtu").innerHTML = `
+    <div class="plate"><div class="name">External RTU</div>
+      <div class="model">IEC104-RTU-Simulator · station (CA) ${CA} · TCP 2405</div></div>
+    <div class="leds"><div class="led on-green"><span></span>POWER</div><div class="led" id="led-comm"><span></span>COMMS</div>
+      <div class="led"><span></span>LOCAL</div><div class="led"><span></span>ALARM</div></div>
+    <div class="lcd" style="font-size:13px;line-height:1.6">
+      <div>Independent IEC 104 device</div>
+      <div><small>not built on our code or library</small></div></div>
+    <div class="foot" style="font-size:12px;line-height:1.6;color:#cfd4da;text-align:left">
+      This device runs in its <b>own window</b>, with its own log of every telegram it sends and receives.
+      Put that window next to this screen.<br>
+      <a href="${DEVICE_WINDOW}" target="_blank" style="display:inline-block;margin:10px 0;padding:7px 14px;border-radius:6px;background:#e5e7eb;color:#1f2430;font-weight:600;text-decoration:none">Open device window ↗</a><br>
+      <b>Control room → device:</b> operate CB-1 on the right; the device window logs the command.<br>
+      <b>Device → control room:</b> in the device window, type index <b>10</b> (open) or <b>11</b> (close) and press <b>Send</b>.
+    </div>`;
+  $("extras").style.display = "none";
+  $("trend-title").textContent = "Voltage · last 2 min";
+}
+
 async function start() {
+  if (!PROFILE.deviceApi) externalDevicePanel();
   try {
     const [, events] = await getJson(`${ADAPTER}/events`);
     lastEventId = events.length ? events[events.length - 1].id : 0;   // start with a clean flow
   } catch {}
-  drawRtuBreaker(""); drawHmiBreaker("—"); renderFlow();
-  setInterval(refreshDevice, 500);
+  if (PROFILE.deviceApi) drawRtuBreaker("");
+  drawHmiBreaker("—"); renderFlow();
+  if (PROFILE.deviceApi) { setInterval(refreshDevice, 500); refreshDevice(); }
   setInterval(refreshControlRoom, 500);
   setInterval(refreshFlow, 400);
-  refreshDevice(); refreshControlRoom();
+  refreshControlRoom();
 }
 start();
 </script>

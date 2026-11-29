@@ -4,6 +4,12 @@
 #   simulator  IEC 104 on :2404, demo API on :8090
 # Traffic:     docker compose logs -f adapter
 # Host ports can be changed with ADAPTER_PORT, DEMO_PORT, IEC_PORT, SIM_API_PORT.
+#
+# Independent device (IEC104-RTU-Simulator) as well:  docker compose --profile thirdparty up --build -d
+#   device window  http://localhost:6080/vnc.html?autoconnect=1&resize=scale
+#   its adapter    http://localhost:8081/docs
+#   demo           http://localhost:8000/?profile=thirdparty&adapter=http://localhost:8081
+#   traffic        docker compose logs -f adapter-thirdparty
 services:
   simulator:
     build: { context: ., dockerfile: simulator/Dockerfile }
@@ -29,4 +35,26 @@ services:
     ports:
       - "${DEMO_PORT:-8000}:80"
     depends_on: [adapter]
+    restart: unless-stopped
+
+  # ---------------- independent device (only with --profile thirdparty) ----------------
+  thirdparty-rtu:
+    profiles: [thirdparty]
+    build: { context: ., dockerfile: thirdparty/Dockerfile }
+    volumes:
+      - ./config/thirdparty/iec104rs.docker.csv:/sim/iec104rs.csv:ro
+      - ./config/thirdparty/iodata-test.csv:/sim/data/test.csv:ro
+    ports:
+      - "${DEVICE_WINDOW_PORT:-6080}:6080"
+    restart: unless-stopped
+
+  adapter-thirdparty:
+    profiles: [thirdparty]
+    build: { context: ., dockerfile: adapter/Dockerfile }
+    command: ["python", "-m", "adapter", "--config", "config/thirdparty/adapter.docker.yaml"]
+    volumes:
+      - ./config:/app/config:ro
+    ports:
+      - "${ADAPTER_THIRDPARTY_PORT:-8081}:8080"
+    depends_on: [thirdparty-rtu]
     restart: unless-stopped

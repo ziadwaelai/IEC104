@@ -27,6 +27,7 @@ config/
   adapter.docker.yaml   settings (docker compose)
   signals.csv           name / unit / scale of points, and which command points exist
 simulator/      fake substation (IEC 104 server) for tests and the demo  + Dockerfile
+thirdparty/     Dockerfile for the independent device (IEC104-RTU-Simulator, window shown in the browser)
 demo/           demo screen (one HTML page) for the presentation
 tests/          e2e_test.py (our simulator), thirdparty_test.py (independent simulator)
 docker-compose.yml   simulator + adapter + demo
@@ -73,6 +74,8 @@ traffic: RTU      -> Adapter  IEC 104 M_DP_TB_1 switch position, IOA 2001, comma
 traffic: Adapter  -> API      JSON Breaker 1 position = OFF (open)  (good, command_result_remote)
 ```
 
+Every IEC 104 line also ends with the real frame bytes, e.g. `[68 0E 04 00 1E 00 2E 01 06 00 01 00 89 13 00 81]`.
+
 Stop: `docker compose down`.
 
 Notes:
@@ -108,7 +111,7 @@ Open http://localhost:8000. The screen has three parts that look deliberately di
 | Part | Looks like | Data comes from |
 |---|---|---|
 | **Left: Substation A · Bay 1 (RTU)** | a physical device panel: LEDs (power, comms, local, alarm), CB CLOSED / OPEN lamps, digital display, CLOSE / OPEN push-buttons and a REMOTE / LOCAL key switch | the simulator directly (its API on port 8090), **not** the adapter |
-| **Middle: Message flow** | a sequence diagram with three lanes (RTU · Adapter service · Control room). Orange arrows = IEC 104 messages, blue = JSON, dashed = answers. A caption on top explains the current step ("Step 3 of 10 …") | the adapter service (`GET /events`) |
+| **Middle: Message flow** | **Log** (default): every real message with time, who sends it to whom, the full IEC 104 / JSON text, a plain-English explanation and the **actual bytes on the wire** (hex). **Diagram**: the same messages as a sequence diagram (RTU · Adapter service · Control room). A caption on top explains the current step ("Step 3 of 10 …") | the adapter service (`GET /events`) |
 | **Right: Control room** | a grey SCADA operator screen (ISA-101 style: colour only for alarms): single-line diagram (CB-1 filled = closed, hollow = open), measurements with normal ranges, voltage trend, alarm banner, power-limit set-point | **only** the adapter service (REST API) |
 
 Because the device panel and the control room get their data from different places, when both show the same state it proves the data really went through IEC 104 and the adapter. Keep `docker compose logs -f adapter` open next to it: the same steps appear in the real service logs.
@@ -120,6 +123,40 @@ Scenarios to show:
 3. **Refused command:** turn the key to **LOCAL** (amber LED), then operate CB-1 from the control room. The device refuses (red arrow, red result); the breaker does not move.
 
 **Playback** (top of the message flow): *2 s* (default) or *1 s* per step, *Manual* (press **Next ▶** for each step), or *Live*. During playback both panels wait and change at the right step. Tick **measurements** to also show the voltage/current traffic.
+
+## Demo with the independent simulator
+
+The same demo screen can run against [IEC104-RTU-Simulator](https://github.com/med7at69/IEC104-RTU-Simulator), a device that is **not** built on our code or library. This shows the adapter works with a real third-party IEC 104 implementation.
+
+### With Docker (recommended)
+
+```bash
+docker compose --profile thirdparty up --build -d
+docker compose logs -f adapter-thirdparty
+```
+
+| What | URL |
+|---|---|
+| demo screen | http://localhost:8000/?profile=thirdparty&adapter=http://localhost:8081 |
+| the device's own window (in the browser) | http://localhost:6080/vnc.html?autoconnect=1&resize=scale (also the **Open device window** button on the demo screen) |
+| its adapter API | http://localhost:8081/docs |
+
+The device container downloads the simulator (fixed version) at build time and starts it **already configured** from `config/thirdparty/` (station 5, port 2405, its points and the on-demand events). You don't need its settings screen; its window is only for watching its log and sending events.
+
+| Direction | How |
+|---|---|
+| Control room → device | Operate CB-1 on the demo screen (command IOA 7001). The device window logs the command; the breaker changes on both sides. |
+| Device → control room | In the device window, type index **10** (breaker open), **11** (closed), **12** / **13** (alarm on / off) in *Index to send*, leave *Duration* empty, press **Send**. The value arrives through the adapter as a live event. |
+
+Notes: this device starts with its alarm point ON (red banner); send index 13 to clear it. If *Duration in sec* has a number, the device repeats the event for that many seconds. It does not support set-points or local mode. If you restart only the device container, restart `adapter-thirdparty` too.
+
+### Without Docker (Windows)
+
+1. The device, from its run folder (see "Testing against an independent simulator" for the one-time setup): `..\.venv\Scripts\python ..\IEC104-RTU-Simulator\iec104rs.py -i iec104rs.csv`
+2. The adapter, from this folder: `.venv\Scripts\python -m adapter --config config\thirdparty\adapter.yaml`
+3. The page: `.venv\Scripts\python -m http.server 8000 -d demo`, then open http://localhost:8000/?profile=thirdparty&adapter=http://localhost:8081
+
+It accepts one connection at a time: after stopping the adapter, wait a few seconds before starting it again.
 
 ## API
 

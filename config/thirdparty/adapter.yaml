@@ -1,5 +1,6 @@
-# Adapter settings for testing against the independent IEC104-RTU-Simulator (see README)
+# Adapter settings for the independent IEC104-RTU-Simulator (see README)
 log_level: INFO
+log_traffic: true
 signals_file: signals.csv
 command_timeout_s: 10
 
@@ -13,3 +14,4 @@ devices:
 api:
   host: 127.0.0.1
   port: 8081
+  cors_origins: ["*"]            # lets the demo page call the API

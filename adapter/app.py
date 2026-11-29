@@ -52,7 +52,7 @@ def create_app(config_path: str) -> FastAPI:
     def on_frame(device: str, direction: str, frame: dict) -> None:
         source, target = ("Adapter", "RTU") if direction == "out" else ("RTU", "Adapter")
         events.add(source, target, "IEC 104 " + describe_frame(frame), kind_of(frame["type"].name),
-                   frame["firstInformationObjectAddress"])
+                   frame["firstInformationObjectAddress"], frame["raw"])
 
     iec = Iec104(settings, on_value, on_status, on_frame)
 

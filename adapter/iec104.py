@@ -110,11 +110,9 @@ class Iec104:
         # c104 reports the second type as "mismatched"; we still publish it instead of losing it.
         if cause != c104.Umc.MISMATCHED_TYPE_ID or int(message.type) >= 45:
             return
-        message.first()
-        while True:
+        message.first()                    # reset; next() then moves to each object in turn (first one included)
+        while message.next():
             self._emit(connection, message.common_address, message.io_address, message.type, message.info, message)
-            if not message.next():
-                break
 
     def _emit(self, connection, ca: int, ioa: int, ptype: c104.Type, info: c104.Information, message) -> None:
         try:
@@ -224,9 +222,11 @@ class Iec104:
         if len(data) < 7 or data[2] & 0x01:
             return None
         try:
-            return c104.explain_bytes_dict(apdu=data)
+            frame = c104.explain_bytes_dict(apdu=data)
         except Exception:
             return None
+        frame["raw"] = data.hex(" ").upper()          # the real bytes on the wire, for the trace
+        return frame
 
     def _connected(self, device: str) -> c104.Connection:
         conn = self.connections.get(device)

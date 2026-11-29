@@ -1,7 +1,9 @@
 device,ca,ioa,type,name,unit,scale,writable
 rtu-sim,5,1001,M_ME_NC_1,Voltage,kV,1,
+rtu-sim,5,1002,M_ME_NC_1,Frequency,Hz,1,
 rtu-sim,5,1003,M_ME_NB_1,Temperature,C,0.1,
 rtu-sim,5,2001,M_DP_TB_1,Breaker status,,1,
 rtu-sim,5,3001,M_SP_TB_1,Pump status,,1,
+rtu-sim,5,3002,M_SP_NA_1,Alarm,,1,
 rtu-sim,5,7001,C_DC_NA_1,Breaker command,,1,true
 rtu-sim,5,7002,C_SC_NA_1,Pump command,,1,true

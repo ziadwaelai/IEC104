@@ -1,0 +1,4 @@
+# IEC104-RTU-Simulator settings for Docker. No ntp_server lines: it must not change any clock.
+# Empty hosts column = accept connections from any host (the adapter container).
+# id,sys name,rtu no,port no,hosts,k,idletime,iodata.csv
+1,TESTRTU,5,2405,,12,600,test.csv
