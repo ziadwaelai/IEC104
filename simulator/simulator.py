@@ -9,7 +9,6 @@ It is the IEC 104 SERVER (port 2404), station CA = 1:
   1003 M_ME_TE_1   Transformer temp (x0.1 C)   changes every 5 s
   1004 M_ME_NC_1   Power limit (MW)            set by command 5002
   2001 M_DP_TB_1   Breaker 1 position          set by command 5001 or locally
-  3001 M_SP_TB_1   Fire alarm                  toggles now and then
   4001 M_IT_NA_1   Energy counter (kWh)        sent every 10 s (periodic)
   5001 C_DC_NA_1   Breaker 1 command           select-before-operate
   5002 C_SE_NC_1   Power limit set-point (MW)  direct
@@ -49,7 +48,6 @@ class Substation:
         self.temperature = station.add_point(io_address=1003, type=c104.Type.M_ME_TE_1)
         self.power_limit = station.add_point(io_address=1004, type=c104.Type.M_ME_NC_1)
         self.breaker = station.add_point(io_address=2001, type=c104.Type.M_DP_TB_1)
-        self.alarm = station.add_point(io_address=3001, type=c104.Type.M_SP_TB_1)
         self.energy = station.add_point(io_address=4001, type=c104.Type.M_IT_NA_1, report_ms=10_000)
 
         self.voltage.value = 132.0
@@ -57,7 +55,6 @@ class Substation:
         self.temperature.value = c104.Int16(450)      # 45.0 C (scale 0.1)
         self.power_limit.value = 50.0
         self.breaker.value = c104.Double.ON           # ON = closed
-        self.alarm.value = False
         self.energy.value = 100_000
 
         # command points (adapter -> device); related point is sent back after the command
@@ -106,7 +103,6 @@ class Substation:
             "current": round(float(self.current.value), 1),
             "temperature": int(self.temperature.value) / 10,
             "powerLimit": float(self.power_limit.value),
-            "alarm": bool(self.alarm.value),
             "energy": int(self.energy.value),
             "localMode": self.local_mode,
             "clientConnected": self.server.has_active_connections,
@@ -126,9 +122,6 @@ class Substation:
             self.temperature.transmit(cause=c104.Cot.SPONTANEOUS)
         if n % 10 == 0:
             self.energy.value = self.energy.value + random.randint(5, 20)
-        if random.random() < 0.01:          # fire alarm: a rare spontaneous event
-            self.alarm.value = not self.alarm.value
-            self.alarm.transmit(cause=c104.Cot.SPONTANEOUS)
 
 
 class BreakerRequest(BaseModel):

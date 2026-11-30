@@ -7,7 +7,6 @@ import struct
 import threading
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
 
 import c104
 
@@ -68,7 +67,15 @@ def _command_value(type_name: str, elements: str) -> str:
 
 
 class EventLog:
-    """Last events in memory (GET /events) and, optionally, one console line per event (docker logs)."""
+    """
+    Last events in memory (GET /events) and, optionally, one console line per event (docker logs).
+
+    c104 may report a JSON value a moment before the raw frame that carried it. A new event
+    therefore waits SETTLE_S before anyone can read it; in that time a late frame is put in
+    front of its JSON line. Readers only ever see settled events, so ids never change after
+    being read: no line is skipped or shown twice.
+    """
+    SETTLE_S = 0.3
 
     def __init__(self, size: int = 500, log_to_console: bool = True):
         self._items: deque[dict] = deque(maxlen=size)
@@ -80,35 +87,39 @@ class EventLog:
     def add(self, source: str, target: str, text: str, kind: str = "system", ioa: int | None = None,
             raw: str | None = None) -> None:
         with self._lock:
+            now = time.monotonic()
             event = {"id": 0, "time": codec.now(), "from": source, "to": target, "text": text, "kind": kind,
-                     "ioa": ioa, "raw": raw}
+                     "ioa": ioa, "raw": raw, "_t": now}
             items = list(self._items)
-            # c104 may report the JSON value before the raw frame that carried it:
-            # put an incoming frame before the JSON made from it (same IOA, last few events)
             pos = len(items)
-            if source == "RTU" and ioa is not None:
-                while pos > 0 and len(items) - pos < 3 and items[pos - 1]["ioa"] == ioa \
-                        and items[pos - 1]["text"].startswith("JSON"):
+            if source == "RTU" and ioa is not None:      # a frame goes before its own, not yet settled, JSON line
+                while pos > 0 and len(items) - pos < 3 and items[pos - 1]["ioa"] == ioa                         and items[pos - 1]["text"].startswith("JSON") and now - items[pos - 1]["_t"] < self.SETTLE_S:
                     pos -= 1
             items.insert(pos, event)
             first_id = items[pos + 1]["id"] if pos + 1 < len(items) else self._next_id
-            for i, e in enumerate(items[pos:]):      # keep ids in order of position
+            for i, e in enumerate(items[pos:]):           # only unsettled (unread) events get a new id
                 e["id"] = first_id + i
             self._next_id = items[-1]["id"] + 1
             self._items = deque(items, maxlen=self._items.maxlen)
 
     def after(self, event_id: int) -> list[dict]:
+        """Settled events with an id above event_id, oldest first."""
+        settled_before = time.monotonic() - self.SETTLE_S
+        out = []
         with self._lock:
-            return [e for e in self._items if e["id"] > event_id]
+            for e in self._items:
+                if e["id"] <= event_id:
+                    continue
+                if e["_t"] > settled_before:
+                    break                                 # the rest is still settling
+                out.append({k: v for k, v in e.items() if k != "_t"})
+        return out
 
     def _print_loop(self) -> None:
-        """Print events to the console a moment late, so they appear in the corrected order."""
+        """One console line per event, in the same order clients see."""
         printed = 0
         while True:
             time.sleep(0.2)
-            ready_before = datetime.now(timezone.utc) - timedelta(seconds=0.15)   # let late frames be re-ordered first
             for e in self.after(printed):
-                if datetime.fromisoformat(e["time"].replace("Z", "+00:00")) > ready_before:
-                    break
                 log.info("%-8s -> %-8s %s%s", e["from"], e["to"], e["text"], f"  [{e['raw']}]" if e["raw"] else "")
                 printed = e["id"]

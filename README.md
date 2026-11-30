@@ -110,7 +110,7 @@ Open http://localhost:8000. The screen has three parts that look deliberately di
 
 | Part | Looks like | Data comes from |
 |---|---|---|
-| **Left: Substation A · Bay 1 (RTU)** | a physical device panel: LEDs (power, comms, local, alarm), CB CLOSED / OPEN lamps, digital display, CLOSE / OPEN push-buttons and a REMOTE / LOCAL key switch | the simulator directly (its API on port 8090), **not** the adapter |
+| **Left: Substation A · Bay 1 (RTU)** | a physical device panel: LEDs (power, comms, local), CB CLOSED / OPEN lamps, digital display, CLOSE / OPEN push-buttons and a REMOTE / LOCAL key switch | the simulator directly (its API on port 8090), **not** the adapter |
 | **Middle: Message flow** | **Log** (default): every real message with time, who sends it to whom, the full IEC 104 / JSON text, a plain-English explanation and the **actual bytes on the wire** (hex). **Diagram**: the same messages as a sequence diagram (RTU · Adapter service · Control room). A caption on top explains the current step ("Step 3 of 10 …") | the adapter service (`GET /events`) |
 | **Right: Control room** | a grey SCADA operator screen (ISA-101 style: colour only for alarms): single-line diagram (CB-1 filled = closed, hollow = open), measurements with normal ranges, voltage trend, alarm banner, power-limit set-point | **only** the adapter service (REST API) |
 
@@ -253,7 +253,6 @@ substation-A,1,5001,C_DC_NA_1,Breaker 1 command,,1,true
 | 1003 | scaled | Transformer temperature (x 0.1 C, every 5 s) |
 | 1004 | float | Power limit (set by command 5002) |
 | 2001 | double point | Breaker 1 position (set by command 5001 or locally) |
-| 3001 | single point | Fire alarm (rare spontaneous event) |
 | 4001 | counter | Energy meter (periodic every 10 s) |
 | 5001 | double command | Breaker 1 open/close (select-before-operate) |
 | 5002 | set-point float | Power limit |

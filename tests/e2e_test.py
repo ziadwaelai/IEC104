@@ -93,7 +93,7 @@ try:
     check("scaled temperature uses scale 0.1", t is not None and 40 <= t <= 50, f"(value={t})")
     check("energy counter received", point(4001).get("type") == "M_IT_NA_1")
     code, pts = http("GET", "/points?device=substation-A")
-    check("GET /points", code == 200 and len(pts) >= 7, f"({len(pts)} points)")
+    check("GET /points", code == 200 and len(pts) >= 6, f"({len(pts)} points)")
 
     # 2. JSON -> IEC 104
     code, r = command(5001, "OPEN")

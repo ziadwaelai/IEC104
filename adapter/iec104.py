@@ -139,7 +139,7 @@ class Iec104:
 
     def _on_state_change(self, connection: c104.Connection, state: c104.ConnectionState) -> None:
         device = self._names.get((connection.ip, connection.port), "?")
-        connected = state in (c104.ConnectionState.OPEN, c104.ConnectionState.OPEN_MUTED)
+        connected = state == c104.ConnectionState.OPEN   # fully started (snapshot done), not just TCP open
         self.on_status({"device": device, "state": state.name, "connected": connected, "time": codec.now()})
 
     # ============================================================ JSON -> IEC 104
